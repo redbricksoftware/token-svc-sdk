@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { applyUpstreamAuth, validateAndStripProxyPath, } from './path-guard.js';
 const SAFE_RESPONSE_HEADERS = [
     'content-type',
@@ -116,8 +118,19 @@ export function createNodeProxyHandler(options) {
             if (val)
                 res.setHeader(h, val);
         }
-        if (upstream.status === 204) {
+        if (upstream.status === 204 || upstream.body === null) {
             res.end();
+            return;
+        }
+        if (typeof res.write === 'function' && typeof res.once === 'function') {
+            try {
+                await pipeline(Readable.fromWeb(upstream.body), res);
+            }
+            catch {
+                if (!res.writableEnded) {
+                    res.end();
+                }
+            }
             return;
         }
         const buf = Buffer.from(await upstream.arrayBuffer());

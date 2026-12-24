@@ -1,57 +1,119 @@
 import type {
   ApiKeyRowDTO,
+  BatchMeterEventResponseDTO,
+  BatchUsageResponseDTO,
   BillingExportRunRowDTO,
+  BillingSubmissionDTO,
+  BillingTargetDTO,
+  ConsumeCreditRequestDTO,
   ConsumeCreditResponseDTO,
   CreateAdminApiKeyDTO,
+  CreateBillingTargetDTO,
   CreateCreditGrantDTO,
+  CreateCreditRateCardDTO,
   CreateLlmDTO,
+  CreateMeterDTO,
+  CreateMeterRateCardDTO,
   CreateModelDTO,
   CreateOrgApiKeyDTO,
   CreateOrgDTO,
+  CreateOrgFeeScheduleDTO,
+  CreateOrgMeterCapDTO,
   CreditEstimateDTO,
   CreditEstimateRequestDTO,
   CreditGrantRowDTO,
+  CreditMeteringResponseDTO,
+  CreditPegDTO,
   CreditPolicyDTO,
+  CreditRateCardDTO,
+  CreditRateCardMarginReadoutDTO,
+  CreditReconciliationParams,
+  CreditReconciliationResponseDTO,
   CreditVerdictDTO,
   CrossOrgCostSummaryDTO,
   CrossOrgCostSummaryParams,
   CursorPageParams,
   DailyUsageRollupResponseDTO,
+  ExtendCreditRequestDTO,
   ExtendCreditResponseDTO,
   HealthStatusDTO,
   ListBillingExportsParams,
+  ListBillingSubmissionsParams,
+  ListCreditGrantsParams,
+  ListCreditRateCardsParams,
+  ListMeterEventsParams,
   ListModelCapabilitiesParams,
   ListPublicModelsParams,
   ListUsageParams,
   LlmRowDTO,
+  MeterCapCheckRequestDTO,
+  MeterCapCheckResponseDTO,
+  MeterDTO,
+  MeterEventResponseDTO,
+  MeterEventRowDTO,
+  MeterRateCardDTO,
   ModelCapabilityDTO,
   ModelPriceHistoryDTO,
   ModelPriceRowDTO,
   OrgApiKeyIssuedDTO,
+  OrgFeeScheduleDTO,
+  OrgMeterCapDTO,
+  OrgPeriodRatingSummaryDTO,
   OrgRowDTO,
   OrgWebhooksDTO,
   PageResultDTO,
+  PostAdminMeterEventBatchDTO,
+  PostAdminMeterEventDTO,
+  PostAdminUsageBatchDTO,
   PostAdminUsageDTO,
+  PostMeterEventBatchDTO,
+  PostMeterEventDTO,
+  PostUsageBatchDTO,
   PostUsageDTO,
+  PreviewBillingTargetDTO,
+  PreviewBillingTargetResponseDTO,
   PublicLlmDTO,
   PublicModelDTO,
+  PublishCreditRateCardDTO,
   ReleaseCreditRequestDTO,
   ReleaseCreditResponseDTO,
   ReserveCreditRequestDTO,
   ReserveCreditResponseDTO,
+  SetCreditMeteringDTO,
+  SetCreditPegDTO,
   SetModelPriceDTO,
   SignedDownloadUrlDTO,
+  SimulateMeterRateRequestDTO,
+  SimulateMeterRateResponseDTO,
   TriggerBillingExportDTO,
+  TriggerBillingSubmissionDTO,
+  UpdateBillingTargetDTO,
   UpdateCreditPolicyDTO,
+  UpdateCreditRateCardDTO,
+  UpdateMeterDTO,
   UpdateOrgDTO,
+  UpdateOrgFeeScheduleDTO,
+  UpdateOrgMeterCapDTO,
   UpdateOrgWebhooksDTO,
   UsageBreakdownParams,
   UsageBreakdownResponseDTO,
   UsageEventResponseDTO,
   UsageEventRowDTO,
   UsageRollupsParams,
+  VoidMeterEventDTO,
 } from '../types/dtos.js';
 import { toApiError } from './errors.js';
+
+export interface TokenSvcRequestOptions {
+  /** Optional caller abort signal combined with the request timeout. */
+  signal?: AbortSignal;
+  /** Per-request timeout override in ms. */
+  timeoutMs?: number;
+  /** Optional Idempotency-Key header value; also marks non-GET calls safe to retry. */
+  idempotencyKey?: string;
+  /** Extra headers merged on top of client/auth headers for this call. */
+  headers?: Record<string, string>;
+}
 
 export interface TokenSvcClientOptions {
   /** Base URL of token-svc (server-side) or your authenticated proxy. */
@@ -67,8 +129,88 @@ export interface TokenSvcClientOptions {
   getHeaders?: () => Record<string, string> | Promise<Record<string, string>>;
   /** Per-request timeout in ms (default 15_000). */
   timeoutMs?: number;
+  /** Opt-in retry attempts for transient failures on safe/idempotent requests (default 0). */
+  maxRetries?: number;
+  /** Base delay in ms for exponential backoff with jitter when retrying (default 250). */
+  retryBaseDelayMs?: number;
   /** Optional fetch implementation override (useful for tests/custom agents). */
   fetch?: typeof globalThis.fetch;
+}
+
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_RETRY_DELAY_MS = 30_000;
+
+function parseRetryAfterMs(headerVal: string | null): number | null {
+  if (!headerVal) return null;
+  const trimmed = headerVal.trim();
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const secs = Number(trimmed);
+    if (Number.isFinite(secs) && secs >= 0) {
+      return Math.min(secs * 1000, MAX_RETRY_DELAY_MS);
+    }
+  }
+  const dateMs = Date.parse(trimmed);
+  if (!Number.isNaN(dateMs)) {
+    return Math.min(Math.max(0, dateMs - Date.now()), MAX_RETRY_DELAY_MS);
+  }
+  return null;
+}
+
+function hasBodyIdempotencyKey(body: unknown): boolean {
+  if (typeof body !== 'object' || body === null) return false;
+  const maybeKey = (body as { idempotencyKey?: unknown }).idempotencyKey;
+  return typeof maybeKey === 'string' && maybeKey.trim().length > 0;
+}
+
+function isRetrySafe(method: string, body: unknown, reqOpts?: TokenSvcRequestOptions): boolean {
+  const upper = method.toUpperCase();
+  if (upper === 'GET' || upper === 'HEAD' || upper === 'OPTIONS') return true;
+  if (reqOpts?.idempotencyKey && reqOpts.idempotencyKey.trim().length > 0) return true;
+  return hasBodyIdempotencyKey(body);
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function combineSignals(callerSignal: AbortSignal | undefined, timeoutMs: number): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException('Request timed out', 'AbortError')), timeoutMs);
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason ?? new DOMException('Aborted', 'AbortError'));
+  };
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      clearTimeout(timer);
+      controller.abort(callerSignal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return { signal: controller.signal, cleanup: () => {} };
+    }
+    callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    },
+  };
 }
 
 export class TokenSvcClient {
@@ -77,67 +219,135 @@ export class TokenSvcClient {
   private readonly adminKey?: string;
   private readonly getHeaders?: TokenSvcClientOptions['getHeaders'];
   private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly retryBaseDelayMs: number;
   private readonly fetchImpl: typeof globalThis.fetch;
 
   readonly health: {
-    healthz: () => Promise<HealthStatusDTO>;
-    readyz: () => Promise<HealthStatusDTO>;
+    healthz: (opts?: TokenSvcRequestOptions) => Promise<HealthStatusDTO>;
+    readyz: (opts?: TokenSvcRequestOptions) => Promise<HealthStatusDTO>;
   };
 
   readonly orgs: {
-    list: (params?: CursorPageParams) => Promise<PageResultDTO<OrgRowDTO>>;
-    get: (id: string) => Promise<OrgRowDTO>;
-    create: (dto: CreateOrgDTO) => Promise<OrgRowDTO>;
-    update: (id: string, dto: UpdateOrgDTO) => Promise<OrgRowDTO>;
-    getWebhooks: (orgId: string) => Promise<OrgWebhooksDTO>;
-    updateWebhooks: (orgId: string, dto: UpdateOrgWebhooksDTO) => Promise<OrgWebhooksDTO>;
-    listUsage: (orgId: string, params?: ListUsageParams) => Promise<PageResultDTO<UsageEventRowDTO>>;
+    list: (params?: CursorPageParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<OrgRowDTO>>;
+    get: (id: string, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
+    create: (dto: CreateOrgDTO, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
+    update: (id: string, dto: UpdateOrgDTO, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
+    getWebhooks: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<OrgWebhooksDTO>;
+    updateWebhooks: (orgId: string, dto: UpdateOrgWebhooksDTO, opts?: TokenSvcRequestOptions) => Promise<OrgWebhooksDTO>;
+    listUsage: (orgId: string, params?: ListUsageParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<UsageEventRowDTO>>;
   };
 
   readonly apiKeys: {
-    listOrgKeys: (orgId: string) => Promise<PageResultDTO<ApiKeyRowDTO>>;
-    createOrgKey: (orgId: string, dto: CreateOrgApiKeyDTO) => Promise<OrgApiKeyIssuedDTO>;
-    revokeOrgKey: (orgId: string, keyId: string) => Promise<void>;
-    listAdminKeys: () => Promise<PageResultDTO<ApiKeyRowDTO>>;
-    createAdminKey: (dto: CreateAdminApiKeyDTO) => Promise<OrgApiKeyIssuedDTO>;
-    revokeAdminKey: (keyId: string) => Promise<void>;
+    listOrgKeys: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<ApiKeyRowDTO>>;
+    createOrgKey: (orgId: string, dto: CreateOrgApiKeyDTO, opts?: TokenSvcRequestOptions) => Promise<OrgApiKeyIssuedDTO>;
+    revokeOrgKey: (orgId: string, keyId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+    listAdminKeys: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<ApiKeyRowDTO>>;
+    createAdminKey: (dto: CreateAdminApiKeyDTO, opts?: TokenSvcRequestOptions) => Promise<OrgApiKeyIssuedDTO>;
+    revokeAdminKey: (keyId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
   };
 
   readonly catalog: {
-    listLlms: () => Promise<PageResultDTO<PublicLlmDTO>>;
-    listModels: (params?: ListPublicModelsParams) => Promise<PageResultDTO<PublicModelDTO>>;
-    listCapabilities: (params?: ListModelCapabilitiesParams) => Promise<ModelCapabilityDTO[]>;
-    createLlm: (dto: CreateLlmDTO) => Promise<LlmRowDTO>;
-    createModel: (dto: CreateModelDTO) => Promise<PublicModelDTO>;
-    listModelPrices: (modelId: string) => Promise<ModelPriceHistoryDTO>;
-    setModelPrice: (modelId: string, dto: SetModelPriceDTO) => Promise<ModelPriceRowDTO>;
+    listLlms: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<PublicLlmDTO>>;
+    listModels: (params?: ListPublicModelsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<PublicModelDTO>>;
+    listCapabilities: (params?: ListModelCapabilitiesParams, opts?: TokenSvcRequestOptions) => Promise<ModelCapabilityDTO[]>;
+    createLlm: (dto: CreateLlmDTO, opts?: TokenSvcRequestOptions) => Promise<LlmRowDTO>;
+    createModel: (dto: CreateModelDTO, opts?: TokenSvcRequestOptions) => Promise<PublicModelDTO>;
+    listModelPrices: (modelId: string, opts?: TokenSvcRequestOptions) => Promise<ModelPriceHistoryDTO>;
+    setModelPrice: (modelId: string, dto: SetModelPriceDTO, opts?: TokenSvcRequestOptions) => Promise<ModelPriceRowDTO>;
   };
 
   readonly usage: {
-    record: (dto: PostUsageDTO) => Promise<UsageEventResponseDTO>;
-    recordAdmin: (dto: PostAdminUsageDTO) => Promise<UsageEventResponseDTO>;
-    getRollups: (orgId: string, params: UsageRollupsParams) => Promise<DailyUsageRollupResponseDTO>;
-    getBreakdown: (orgId: string, params: UsageBreakdownParams) => Promise<UsageBreakdownResponseDTO>;
-    getCrossOrgCostSummary: (params?: CrossOrgCostSummaryParams) => Promise<CrossOrgCostSummaryDTO>;
+    record: (dto: PostUsageDTO, opts?: TokenSvcRequestOptions) => Promise<UsageEventResponseDTO>;
+    recordBatch: (dto: PostUsageBatchDTO, opts?: TokenSvcRequestOptions) => Promise<BatchUsageResponseDTO>;
+    recordAdmin: (dto: PostAdminUsageDTO, opts?: TokenSvcRequestOptions) => Promise<UsageEventResponseDTO>;
+    recordAdminBatch: (dto: PostAdminUsageBatchDTO, opts?: TokenSvcRequestOptions) => Promise<BatchUsageResponseDTO>;
+    getRollups: (orgId: string, params: UsageRollupsParams, opts?: TokenSvcRequestOptions) => Promise<DailyUsageRollupResponseDTO>;
+    getBreakdown: (orgId: string, params: UsageBreakdownParams, opts?: TokenSvcRequestOptions) => Promise<UsageBreakdownResponseDTO>;
+    getCrossOrgCostSummary: (params?: CrossOrgCostSummaryParams, opts?: TokenSvcRequestOptions) => Promise<CrossOrgCostSummaryDTO>;
   };
 
   readonly budget: {
-    check: (orgId: string) => Promise<CreditVerdictDTO>;
-    getBalance: (orgId: string) => Promise<CreditVerdictDTO>;
-    estimate: (orgId: string, dto: CreditEstimateRequestDTO) => Promise<CreditEstimateDTO>;
-    getPolicy: (orgId: string) => Promise<CreditPolicyDTO>;
-    updatePolicy: (orgId: string, dto: UpdateCreditPolicyDTO) => Promise<CreditPolicyDTO>;
-    grant: (orgId: string, dto: CreateCreditGrantDTO) => Promise<CreditGrantRowDTO>;
-    reserve: (orgId: string, dto: ReserveCreditRequestDTO) => Promise<ReserveCreditResponseDTO>;
-    release: (orgId: string, dto: ReleaseCreditRequestDTO) => Promise<ReleaseCreditResponseDTO>;
-    consume: (orgId: string, dto: ReleaseCreditRequestDTO) => Promise<ConsumeCreditResponseDTO>;
-    extend: (orgId: string, dto: ReleaseCreditRequestDTO) => Promise<ExtendCreditResponseDTO>;
+    check: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<CreditVerdictDTO>;
+    getBalance: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<CreditVerdictDTO>;
+    estimate: (orgId: string, dto: CreditEstimateRequestDTO, opts?: TokenSvcRequestOptions) => Promise<CreditEstimateDTO>;
+    getPolicy: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<CreditPolicyDTO>;
+    updatePolicy: (orgId: string, dto: UpdateCreditPolicyDTO, opts?: TokenSvcRequestOptions) => Promise<CreditPolicyDTO>;
+    setMetering: (orgId: string, dto: SetCreditMeteringDTO, opts?: TokenSvcRequestOptions) => Promise<CreditMeteringResponseDTO>;
+    listGrants: (orgId: string, params?: ListCreditGrantsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<CreditGrantRowDTO>>;
+    grant: (orgId: string, dto: CreateCreditGrantDTO, opts?: TokenSvcRequestOptions) => Promise<CreditGrantRowDTO>;
+    reserve: (orgId: string, dto: ReserveCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ReserveCreditResponseDTO>;
+    release: (orgId: string, dto: ReleaseCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ReleaseCreditResponseDTO>;
+    consume: (orgId: string, dto: ConsumeCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ConsumeCreditResponseDTO>;
+    extend: (orgId: string, dto: ExtendCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ExtendCreditResponseDTO>;
+  };
+
+  readonly meters: {
+    list: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<MeterDTO>>;
+    create: (dto: CreateMeterDTO, opts?: TokenSvcRequestOptions) => Promise<MeterDTO>;
+    update: (id: string, dto: UpdateMeterDTO, opts?: TokenSvcRequestOptions) => Promise<MeterDTO>;
+    listRateCards: (meterId: string, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<MeterRateCardDTO>>;
+    createRateCard: (meterId: string, dto: CreateMeterRateCardDTO, opts?: TokenSvcRequestOptions) => Promise<MeterRateCardDTO>;
+    publishRateCard: (id: string, opts?: TokenSvcRequestOptions) => Promise<MeterRateCardDTO>;
+    retireRateCard: (id: string, opts?: TokenSvcRequestOptions) => Promise<MeterRateCardDTO>;
+    simulateRateCard: (id: string, dto: SimulateMeterRateRequestDTO, opts?: TokenSvcRequestOptions) => Promise<SimulateMeterRateResponseDTO>;
+    record: (dto: PostMeterEventDTO, opts?: TokenSvcRequestOptions) => Promise<MeterEventResponseDTO>;
+    recordBatch: (dto: PostMeterEventBatchDTO, opts?: TokenSvcRequestOptions) => Promise<BatchMeterEventResponseDTO>;
+    recordAdmin: (dto: PostAdminMeterEventDTO, opts?: TokenSvcRequestOptions) => Promise<MeterEventResponseDTO>;
+    recordAdminBatch: (dto: PostAdminMeterEventBatchDTO, opts?: TokenSvcRequestOptions) => Promise<BatchMeterEventResponseDTO>;
+    listOrgEvents: (orgId: string, params?: ListMeterEventsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<MeterEventRowDTO>>;
+    voidEvent: (orgId: string, eventId: string, dto: VoidMeterEventDTO, opts?: TokenSvcRequestOptions) => Promise<MeterEventRowDTO>;
+    getOrgRatingSummary: (orgId: string, params: UsageRollupsParams, opts?: TokenSvcRequestOptions) => Promise<OrgPeriodRatingSummaryDTO>;
+  };
+
+  readonly fees: {
+    list: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<OrgFeeScheduleDTO>>;
+    create: (orgId: string, dto: CreateOrgFeeScheduleDTO, opts?: TokenSvcRequestOptions) => Promise<OrgFeeScheduleDTO>;
+    update: (orgId: string, feeId: string, dto: UpdateOrgFeeScheduleDTO, opts?: TokenSvcRequestOptions) => Promise<OrgFeeScheduleDTO>;
+    delete: (orgId: string, feeId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+  };
+
+  readonly caps: {
+    list: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<OrgMeterCapDTO>>;
+    create: (orgId: string, dto: CreateOrgMeterCapDTO, opts?: TokenSvcRequestOptions) => Promise<OrgMeterCapDTO>;
+    update: (orgId: string, capId: string, dto: UpdateOrgMeterCapDTO, opts?: TokenSvcRequestOptions) => Promise<OrgMeterCapDTO>;
+    delete: (orgId: string, capId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+    check: (orgId: string, meterSlug: string, dto?: MeterCapCheckRequestDTO, opts?: TokenSvcRequestOptions) => Promise<MeterCapCheckResponseDTO>;
+    checkOrg: (meterSlug: string, dto?: MeterCapCheckRequestDTO, opts?: TokenSvcRequestOptions) => Promise<MeterCapCheckResponseDTO>;
+  };
+
+  readonly billingTargets: {
+    list: (params?: { orgId?: string }, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<BillingTargetDTO>>;
+    get: (id: string, opts?: TokenSvcRequestOptions) => Promise<BillingTargetDTO>;
+    create: (dto: CreateBillingTargetDTO, opts?: TokenSvcRequestOptions) => Promise<BillingTargetDTO>;
+    update: (id: string, dto: UpdateBillingTargetDTO, opts?: TokenSvcRequestOptions) => Promise<BillingTargetDTO>;
+    delete: (id: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+    preview: (id: string, dto: PreviewBillingTargetDTO, opts?: TokenSvcRequestOptions) => Promise<PreviewBillingTargetResponseDTO>;
+    submit: (id: string, dto: TriggerBillingSubmissionDTO, opts?: TokenSvcRequestOptions) => Promise<BillingSubmissionDTO>;
+    listSubmissions: (params?: ListBillingSubmissionsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<BillingSubmissionDTO>>;
+    downloadSubmissionCsv: (submissionId: string, opts?: TokenSvcRequestOptions) => Promise<string>;
+    replaySubmission: (submissionId: string, opts?: TokenSvcRequestOptions) => Promise<BillingSubmissionDTO>;
+  };
+
+  readonly credit: {
+    getPeg: (opts?: TokenSvcRequestOptions) => Promise<CreditPegDTO>;
+    setPeg: (dto: SetCreditPegDTO, opts?: TokenSvcRequestOptions) => Promise<CreditPegDTO>;
+    listRateCards: (params?: ListCreditRateCardsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<CreditRateCardDTO>>;
+    getRateCard: (id: string, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardDTO>;
+    createRateCard: (dto: CreateCreditRateCardDTO, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardDTO>;
+    updateRateCard: (id: string, dto: UpdateCreditRateCardDTO, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardDTO>;
+    deleteRateCard: (id: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+    publishRateCard: (id: string, dto: PublishCreditRateCardDTO, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardDTO>;
+    retireRateCard: (id: string, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardDTO>;
+    getRateCardMarginReadout: (id: string, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardMarginReadoutDTO>;
+    listPublicRateCards: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<CreditRateCardDTO>>;
+    getReconciliation: (params: CreditReconciliationParams, opts?: TokenSvcRequestOptions) => Promise<CreditReconciliationResponseDTO>;
   };
 
   readonly exports: {
-    list: (params?: ListBillingExportsParams) => Promise<PageResultDTO<BillingExportRunRowDTO>>;
-    trigger: (orgId: string, dto: TriggerBillingExportDTO) => Promise<BillingExportRunRowDTO>;
-    createSignedDownloadUrl: (orgId: string, exportId: string) => Promise<SignedDownloadUrlDTO>;
+    list: (params?: ListBillingExportsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<BillingExportRunRowDTO>>;
+    trigger: (orgId: string, dto: TriggerBillingExportDTO, opts?: TokenSvcRequestOptions) => Promise<BillingExportRunRowDTO>;
+    createSignedDownloadUrl: (orgId: string, exportId: string, opts?: TokenSvcRequestOptions) => Promise<SignedDownloadUrlDTO>;
   };
 
   constructor(options: TokenSvcClientOptions) {
@@ -149,15 +359,17 @@ export class TokenSvcClient {
     this.adminKey = options.adminKey;
     this.getHeaders = options.getHeaders;
     this.timeoutMs = options.timeoutMs ?? 15_000;
+    this.maxRetries = Math.max(0, options.maxRetries ?? 0);
+    this.retryBaseDelayMs = Math.max(1, options.retryBaseDelayMs ?? 250);
     this.fetchImpl = options.fetch ?? globalThis.fetch;
 
     this.health = {
-      healthz: () => this.request<HealthStatusDTO>('GET', '/healthz', { skipAuth: true }),
-      readyz: () => this.request<HealthStatusDTO>('GET', '/readyz', { skipAuth: true }),
+      healthz: (opts) => this.request<HealthStatusDTO>('GET', '/healthz', { skipAuth: true, reqOpts: opts }),
+      readyz: (opts) => this.request<HealthStatusDTO>('GET', '/readyz', { skipAuth: true, reqOpts: opts }),
     };
 
     this.orgs = {
-      list: (params) =>
+      list: (params, opts) =>
         this.request<PageResultDTO<OrgRowDTO>>('GET', '/v1/admin/organizations', {
           query: params
             ? {
@@ -165,18 +377,20 @@ export class TokenSvcClient {
                 cursor: params.cursor,
               }
             : undefined,
+          reqOpts: opts,
         }),
-      get: (id) => this.request<OrgRowDTO>('GET', `/v1/admin/organizations/${encodeURIComponent(id)}`),
-      create: (dto) => this.request<OrgRowDTO>('POST', '/v1/admin/organizations', { body: dto }),
-      update: (id, dto) =>
-        this.request<OrgRowDTO>('PATCH', `/v1/admin/organizations/${encodeURIComponent(id)}`, { body: dto }),
-      getWebhooks: (orgId) =>
-        this.request<OrgWebhooksDTO>('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks`),
-      updateWebhooks: (orgId, dto) =>
+      get: (id, opts) => this.request<OrgRowDTO>('GET', `/v1/admin/organizations/${encodeURIComponent(id)}`, { reqOpts: opts }),
+      create: (dto, opts) => this.request<OrgRowDTO>('POST', '/v1/admin/organizations', { body: dto, reqOpts: opts }),
+      update: (id, dto, opts) =>
+        this.request<OrgRowDTO>('PATCH', `/v1/admin/organizations/${encodeURIComponent(id)}`, { body: dto, reqOpts: opts }),
+      getWebhooks: (orgId, opts) =>
+        this.request<OrgWebhooksDTO>('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks`, { reqOpts: opts }),
+      updateWebhooks: (orgId, dto, opts) =>
         this.request<OrgWebhooksDTO>('PUT', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks`, {
           body: dto,
+          reqOpts: opts,
         }),
-      listUsage: (orgId, params) =>
+      listUsage: (orgId, params, opts) =>
         this.request<PageResultDTO<UsageEventRowDTO>>(
           'GET',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/usage`,
@@ -191,36 +405,39 @@ export class TokenSvcClient {
                   cursor: params.cursor,
                 }
               : undefined,
+            reqOpts: opts,
           },
         ),
     };
 
     this.apiKeys = {
-      listOrgKeys: (orgId) =>
+      listOrgKeys: (orgId, opts) =>
         this.request<PageResultDTO<ApiKeyRowDTO>>(
           'GET',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/api-keys`,
+          { reqOpts: opts },
         ),
-      createOrgKey: (orgId, dto) =>
+      createOrgKey: (orgId, dto, opts) =>
         this.request<OrgApiKeyIssuedDTO>(
           'POST',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/api-keys`,
-          { body: dto },
+          { body: dto, reqOpts: opts },
         ),
-      revokeOrgKey: (orgId, keyId) =>
+      revokeOrgKey: (orgId, keyId, opts) =>
         this.request<void>(
           'DELETE',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/api-keys/${encodeURIComponent(keyId)}`,
+          { reqOpts: opts },
         ),
-      listAdminKeys: () => this.request<PageResultDTO<ApiKeyRowDTO>>('GET', '/v1/admin/api-keys'),
-      createAdminKey: (dto) => this.request<OrgApiKeyIssuedDTO>('POST', '/v1/admin/api-keys', { body: dto }),
-      revokeAdminKey: (keyId) =>
-        this.request<void>('DELETE', `/v1/admin/api-keys/${encodeURIComponent(keyId)}`),
+      listAdminKeys: (opts) => this.request<PageResultDTO<ApiKeyRowDTO>>('GET', '/v1/admin/api-keys', { reqOpts: opts }),
+      createAdminKey: (dto, opts) => this.request<OrgApiKeyIssuedDTO>('POST', '/v1/admin/api-keys', { body: dto, reqOpts: opts }),
+      revokeAdminKey: (keyId, opts) =>
+        this.request<void>('DELETE', `/v1/admin/api-keys/${encodeURIComponent(keyId)}`, { reqOpts: opts }),
     };
 
     this.catalog = {
-      listLlms: () => this.request<PageResultDTO<PublicLlmDTO>>('GET', '/v1/catalog/llms'),
-      listModels: (params) =>
+      listLlms: (opts) => this.request<PageResultDTO<PublicLlmDTO>>('GET', '/v1/catalog/llms', { reqOpts: opts }),
+      listModels: (params, opts) =>
         this.request<PageResultDTO<PublicModelDTO>>('GET', '/v1/catalog/models', {
           query: params
             ? {
@@ -228,8 +445,9 @@ export class TokenSvcClient {
                 includeInactive: params.includeInactive !== undefined ? String(params.includeInactive) : undefined,
               }
             : undefined,
+          reqOpts: opts,
         }),
-      listCapabilities: (params) =>
+      listCapabilities: (params, opts) =>
         this.request<ModelCapabilityDTO[]>('GET', '/v1/catalog/models/capabilities', {
           query: params
             ? {
@@ -237,38 +455,44 @@ export class TokenSvcClient {
                 modelSlug: params.modelSlug,
               }
             : undefined,
+          reqOpts: opts,
         }),
-      createLlm: (dto) => this.request<LlmRowDTO>('POST', '/v1/admin/catalog/llms', { body: dto }),
-      createModel: (dto) => this.request<PublicModelDTO>('POST', '/v1/admin/catalog/models', { body: dto }),
-      listModelPrices: (modelId) =>
+      createLlm: (dto, opts) => this.request<LlmRowDTO>('POST', '/v1/admin/catalog/llms', { body: dto, reqOpts: opts }),
+      createModel: (dto, opts) => this.request<PublicModelDTO>('POST', '/v1/admin/catalog/models', { body: dto, reqOpts: opts }),
+      listModelPrices: (modelId, opts) =>
         this.request<ModelPriceHistoryDTO>(
           'GET',
           `/v1/admin/catalog/models/${encodeURIComponent(modelId)}/prices`,
+          { reqOpts: opts },
         ),
-      setModelPrice: (modelId, dto) =>
+      setModelPrice: (modelId, dto, opts) =>
         this.request<ModelPriceRowDTO>(
           'POST',
           `/v1/admin/catalog/models/${encodeURIComponent(modelId)}/prices`,
-          { body: dto },
+          { body: dto, reqOpts: opts },
         ),
     };
 
     this.usage = {
-      record: (dto) => this.request<UsageEventResponseDTO>('POST', '/v1/usage', { body: dto, authKind: 'org' }),
-      recordAdmin: (dto) => this.request<UsageEventResponseDTO>('POST', '/v1/admin/usage', { body: dto }),
-      getRollups: (orgId, params) =>
+      record: (dto, opts) => this.request<UsageEventResponseDTO>('POST', '/v1/usage', { body: dto, authKind: 'org', reqOpts: opts }),
+      recordBatch: (dto, opts) =>
+        this.request<BatchUsageResponseDTO>('POST', '/v1/usage/batch', { body: dto, authKind: 'org', reqOpts: opts }),
+      recordAdmin: (dto, opts) => this.request<UsageEventResponseDTO>('POST', '/v1/admin/usage', { body: dto, reqOpts: opts }),
+      recordAdminBatch: (dto, opts) =>
+        this.request<BatchUsageResponseDTO>('POST', '/v1/admin/usage/batch', { body: dto, reqOpts: opts }),
+      getRollups: (orgId, params, opts) =>
         this.request<DailyUsageRollupResponseDTO>(
           'GET',
           `/v1/admin/usage/${encodeURIComponent(orgId)}/rollups`,
-          { query: { from: params.from, to: params.to } },
+          { query: { from: params.from, to: params.to }, reqOpts: opts },
         ),
-      getBreakdown: (orgId, params) =>
+      getBreakdown: (orgId, params, opts) =>
         this.request<UsageBreakdownResponseDTO>(
           'GET',
           `/v1/admin/usage/${encodeURIComponent(orgId)}/breakdown`,
-          { query: { from: params.from, to: params.to, by: params.by } },
+          { query: { from: params.from, to: params.to, by: params.by }, reqOpts: opts },
         ),
-      getCrossOrgCostSummary: (params) =>
+      getCrossOrgCostSummary: (params, opts) =>
         this.request<CrossOrgCostSummaryDTO>('GET', '/v1/admin/cost/cross-org-summary', {
           query: params
             ? {
@@ -277,56 +501,141 @@ export class TokenSvcClient {
                 cursor: params.cursor,
               }
             : undefined,
+          reqOpts: opts,
         }),
     };
 
     this.budget = {
-      check: (orgId) =>
-        this.request<CreditVerdictDTO>('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/check`),
-      getBalance: (orgId) =>
-        this.request<CreditVerdictDTO>('GET', `/v1/organizations/${encodeURIComponent(orgId)}/credit/balance`),
-      estimate: (orgId, dto) =>
+      check: (orgId, opts) =>
+        this.request<CreditVerdictDTO>('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/check`, { reqOpts: opts }),
+      getBalance: (orgId, opts) =>
+        this.request<CreditVerdictDTO>('GET', `/v1/organizations/${encodeURIComponent(orgId)}/credit/balance`, {
+          authKind: 'org',
+          reqOpts: opts,
+        }),
+      estimate: (orgId, dto, opts) =>
         this.request<CreditEstimateDTO>('POST', `/v1/organizations/${encodeURIComponent(orgId)}/credit/estimate`, {
           body: dto,
+          authKind: 'org',
+          reqOpts: opts,
         }),
-      getPolicy: (orgId) =>
-        this.request<CreditPolicyDTO>('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/policy`),
-      updatePolicy: (orgId, dto) =>
+      getPolicy: (orgId, opts) =>
+        this.request<CreditPolicyDTO>('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/policy`, { reqOpts: opts }),
+      updatePolicy: (orgId, dto, opts) =>
         this.request<CreditPolicyDTO>('PATCH', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/policy`, {
           body: dto,
+          reqOpts: opts,
         }),
-      grant: (orgId, dto) =>
+      setMetering: (orgId, dto, opts) =>
+        this.request<CreditMeteringResponseDTO>(
+          'PUT',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/metering`,
+          { body: dto, reqOpts: opts },
+        ),
+      listGrants: (orgId, params, opts) =>
+        this.request<PageResultDTO<CreditGrantRowDTO>>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/grants`,
+          {
+            query: params
+              ? {
+                  limit: params.limit !== undefined ? String(params.limit) : undefined,
+                  cursor: params.cursor,
+                }
+              : undefined,
+            reqOpts: opts,
+          },
+        ),
+      grant: (orgId, dto, opts) =>
         this.request<CreditGrantRowDTO>('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/grants`, {
           body: dto,
+          reqOpts: opts,
         }),
-      reserve: (orgId, dto) =>
+      reserve: (orgId, dto, opts) =>
         this.request<ReserveCreditResponseDTO>(
           'POST',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/reserve`,
-          { body: dto },
+          { body: dto, reqOpts: opts },
         ),
-      release: (orgId, dto) =>
+      release: (orgId, dto, opts) =>
         this.request<ReleaseCreditResponseDTO>(
           'POST',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/release`,
-          { body: dto },
+          { body: dto, reqOpts: opts },
         ),
-      consume: (orgId, dto) =>
+      consume: (orgId, dto, opts) =>
         this.request<ConsumeCreditResponseDTO>(
           'POST',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/consume`,
-          { body: dto },
+          { body: dto, reqOpts: opts },
         ),
-      extend: (orgId, dto) =>
+      extend: (orgId, dto, opts) =>
         this.request<ExtendCreditResponseDTO>(
           'POST',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/extend`,
-          { body: dto },
+          { body: dto, reqOpts: opts },
         ),
     };
 
+    this.credit = {
+      getPeg: (opts) => this.request<CreditPegDTO>('GET', '/v1/admin/credit/peg', { reqOpts: opts }),
+      setPeg: (dto, opts) => this.request<CreditPegDTO>('POST', '/v1/admin/credit/peg', { body: dto, reqOpts: opts }),
+      listRateCards: (params, opts) =>
+        this.request<PageResultDTO<CreditRateCardDTO>>('GET', '/v1/admin/credit/rate-cards', {
+          query: params
+            ? {
+                status: params.status,
+                llmSlug: params.llmSlug,
+                modelSlug: params.modelSlug,
+              }
+            : undefined,
+          reqOpts: opts,
+        }),
+      getRateCard: (id, opts) =>
+        this.request<CreditRateCardDTO>('GET', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}`, { reqOpts: opts }),
+      createRateCard: (dto, opts) =>
+        this.request<CreditRateCardDTO>('POST', '/v1/admin/credit/rate-cards', { body: dto, reqOpts: opts }),
+      updateRateCard: (id, dto, opts) =>
+        this.request<CreditRateCardDTO>('PATCH', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}`, {
+          body: dto,
+          reqOpts: opts,
+        }),
+      deleteRateCard: (id, opts) =>
+        this.request<void>('DELETE', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}`, { reqOpts: opts }),
+      publishRateCard: (id, dto, opts) =>
+        this.request<CreditRateCardDTO>('POST', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}/publish`, {
+          body: dto,
+          reqOpts: opts,
+        }),
+      retireRateCard: (id, opts) =>
+        this.request<CreditRateCardDTO>('POST', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}/retire`, {
+          reqOpts: opts,
+        }),
+      getRateCardMarginReadout: (id, opts) =>
+        this.request<CreditRateCardMarginReadoutDTO>(
+          'GET',
+          `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}/margin-readout`,
+          { reqOpts: opts },
+        ),
+      listPublicRateCards: (opts) =>
+        this.request<PageResultDTO<CreditRateCardDTO>>('GET', '/v1/credit/rate-cards', {
+          authKind: 'org',
+          reqOpts: opts,
+        }),
+      getReconciliation: (params, opts) =>
+        this.request<CreditReconciliationResponseDTO>('GET', '/v1/admin/credit/reconciliation', {
+          query: {
+            orgId: params.orgId,
+            from: params.from,
+            to: params.to,
+            groupBy: params.groupBy,
+          },
+          reqOpts: opts,
+        }),
+    };
+
     this.exports = {
-      list: (params) =>
+      list: (params, opts) =>
         this.request<PageResultDTO<BillingExportRunRowDTO>>('GET', '/v1/admin/billing-exports', {
           query: params
             ? {
@@ -336,17 +645,217 @@ export class TokenSvcClient {
                 cursor: params.cursor,
               }
             : undefined,
+          reqOpts: opts,
         }),
-      trigger: (orgId, dto) =>
+      trigger: (orgId, dto, opts) =>
         this.request<BillingExportRunRowDTO>(
           'POST',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/billing-export/run`,
-          { body: dto },
+          { body: dto, reqOpts: opts },
         ),
-      createSignedDownloadUrl: (orgId, exportId) =>
+      createSignedDownloadUrl: (orgId, exportId, opts) =>
         this.request<SignedDownloadUrlDTO>(
           'POST',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/exports/${encodeURIComponent(exportId)}/signed-url`,
+          { reqOpts: opts },
+        ),
+    };
+
+    this.meters = {
+      list: (opts) => this.request<PageResultDTO<MeterDTO>>('GET', '/v1/admin/meters', { reqOpts: opts }),
+      create: (dto, opts) => this.request<MeterDTO>('POST', '/v1/admin/meters', { body: dto, reqOpts: opts }),
+      update: (id, dto, opts) =>
+        this.request<MeterDTO>('PATCH', `/v1/admin/meters/${encodeURIComponent(id)}`, { body: dto, reqOpts: opts }),
+      listRateCards: (meterId, opts) =>
+        this.request<PageResultDTO<MeterRateCardDTO>>(
+          'GET',
+          `/v1/admin/meters/${encodeURIComponent(meterId)}/rate-cards`,
+          { reqOpts: opts },
+        ),
+      createRateCard: (meterId, dto, opts) =>
+        this.request<MeterRateCardDTO>(
+          'POST',
+          `/v1/admin/meters/${encodeURIComponent(meterId)}/rate-cards`,
+          { body: dto, reqOpts: opts },
+        ),
+      publishRateCard: (id, opts) =>
+        this.request<MeterRateCardDTO>(
+          'POST',
+          `/v1/admin/meters/rate-cards/${encodeURIComponent(id)}/publish`,
+          { reqOpts: opts },
+        ),
+      retireRateCard: (id, opts) =>
+        this.request<MeterRateCardDTO>(
+          'POST',
+          `/v1/admin/meters/rate-cards/${encodeURIComponent(id)}/retire`,
+          { reqOpts: opts },
+        ),
+      simulateRateCard: (id, dto, opts) =>
+        this.request<SimulateMeterRateResponseDTO>(
+          'POST',
+          `/v1/admin/meters/rate-cards/${encodeURIComponent(id)}/simulate`,
+          { body: dto, reqOpts: opts },
+        ),
+      record: (dto, opts) =>
+        this.request<MeterEventResponseDTO>('POST', '/v1/meter-events', { body: dto, authKind: 'org', reqOpts: opts }),
+      recordBatch: (dto, opts) =>
+        this.request<BatchMeterEventResponseDTO>('POST', '/v1/meter-events/batch', {
+          body: dto,
+          authKind: 'org',
+          reqOpts: opts,
+        }),
+      recordAdmin: (dto, opts) =>
+        this.request<MeterEventResponseDTO>('POST', '/v1/admin/meter-events', { body: dto, reqOpts: opts }),
+      recordAdminBatch: (dto, opts) =>
+        this.request<BatchMeterEventResponseDTO>('POST', '/v1/admin/meter-events/batch', { body: dto, reqOpts: opts }),
+      listOrgEvents: (orgId, params, opts) =>
+        this.request<PageResultDTO<MeterEventRowDTO>>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-events`,
+          {
+            query: params
+              ? {
+                  meterSlug: params.meterSlug,
+                  from: params.from,
+                  to: params.to,
+                  limit: params.limit !== undefined ? String(params.limit) : undefined,
+                  cursor: params.cursor,
+                }
+              : undefined,
+            reqOpts: opts,
+          },
+        ),
+      voidEvent: (orgId, eventId, dto, opts) =>
+        this.request<MeterEventRowDTO>(
+          'POST',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-events/${encodeURIComponent(eventId)}/void`,
+          { body: dto, reqOpts: opts },
+        ),
+      getOrgRatingSummary: (orgId, params, opts) =>
+        this.request<OrgPeriodRatingSummaryDTO>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/rating-summary`,
+          { query: { from: params.from, to: params.to }, reqOpts: opts },
+        ),
+    };
+
+    this.fees = {
+      list: (orgId, opts) =>
+        this.request<PageResultDTO<OrgFeeScheduleDTO>>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/fee-schedules`,
+          { reqOpts: opts },
+        ),
+      create: (orgId, dto, opts) =>
+        this.request<OrgFeeScheduleDTO>(
+          'POST',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/fee-schedules`,
+          { body: dto, reqOpts: opts },
+        ),
+      update: (orgId, feeId, dto, opts) =>
+        this.request<OrgFeeScheduleDTO>(
+          'PATCH',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/fee-schedules/${encodeURIComponent(feeId)}`,
+          { body: dto, reqOpts: opts },
+        ),
+      delete: (orgId, feeId, opts) =>
+        this.request<void>(
+          'DELETE',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/fee-schedules/${encodeURIComponent(feeId)}`,
+          { reqOpts: opts },
+        ),
+    };
+
+    this.caps = {
+      list: (orgId, opts) =>
+        this.request<PageResultDTO<OrgMeterCapDTO>>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-caps`,
+          { reqOpts: opts },
+        ),
+      create: (orgId, dto, opts) =>
+        this.request<OrgMeterCapDTO>(
+          'POST',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-caps`,
+          { body: dto, reqOpts: opts },
+        ),
+      update: (orgId, capId, dto, opts) =>
+        this.request<OrgMeterCapDTO>(
+          'PATCH',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-caps/${encodeURIComponent(capId)}`,
+          { body: dto, reqOpts: opts },
+        ),
+      delete: (orgId, capId, opts) =>
+        this.request<void>(
+          'DELETE',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-caps/${encodeURIComponent(capId)}`,
+          { reqOpts: opts },
+        ),
+      check: (orgId, meterSlug, dto, opts) =>
+        this.request<MeterCapCheckResponseDTO>(
+          'POST',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/meters/${encodeURIComponent(meterSlug)}/check`,
+          { body: dto ?? {}, reqOpts: opts },
+        ),
+      checkOrg: (meterSlug, dto, opts) =>
+        this.request<MeterCapCheckResponseDTO>(
+          'POST',
+          `/v1/meters/${encodeURIComponent(meterSlug)}/check`,
+          { body: dto ?? {}, authKind: 'org', reqOpts: opts },
+        ),
+    };
+
+    this.billingTargets = {
+      list: (params, opts) =>
+        this.request<PageResultDTO<BillingTargetDTO>>('GET', '/v1/admin/billing-targets', {
+          query: params ? { orgId: params.orgId } : undefined,
+          reqOpts: opts,
+        }),
+      get: (id, opts) =>
+        this.request<BillingTargetDTO>('GET', `/v1/admin/billing-targets/${encodeURIComponent(id)}`, { reqOpts: opts }),
+      create: (dto, opts) =>
+        this.request<BillingTargetDTO>('POST', '/v1/admin/billing-targets', { body: dto, reqOpts: opts }),
+      update: (id, dto, opts) =>
+        this.request<BillingTargetDTO>('PATCH', `/v1/admin/billing-targets/${encodeURIComponent(id)}`, {
+          body: dto,
+          reqOpts: opts,
+        }),
+      delete: (id, opts) =>
+        this.request<void>('DELETE', `/v1/admin/billing-targets/${encodeURIComponent(id)}`, { reqOpts: opts }),
+      preview: (id, dto, opts) =>
+        this.request<PreviewBillingTargetResponseDTO>(
+          'POST',
+          `/v1/admin/billing-targets/${encodeURIComponent(id)}/preview`,
+          { body: dto, reqOpts: opts },
+        ),
+      submit: (id, dto, opts) =>
+        this.request<BillingSubmissionDTO>('POST', `/v1/admin/billing-targets/${encodeURIComponent(id)}/submit`, {
+          body: dto,
+          reqOpts: opts,
+        }),
+      listSubmissions: (params, opts) =>
+        this.request<PageResultDTO<BillingSubmissionDTO>>('GET', '/v1/admin/billing-submissions', {
+          query: params
+            ? {
+                targetId: params.targetId,
+                orgId: params.orgId,
+                status: params.status,
+                limit: params.limit !== undefined ? String(params.limit) : undefined,
+                cursor: params.cursor,
+              }
+            : undefined,
+          reqOpts: opts,
+        }),
+      downloadSubmissionCsv: (submissionId, opts) =>
+        this.requestText('GET', `/v1/admin/billing-submissions/${encodeURIComponent(submissionId)}/csv`, {
+          accept: 'text/csv',
+          reqOpts: opts,
+        }),
+      replaySubmission: (submissionId, opts) =>
+        this.request<BillingSubmissionDTO>(
+          'POST',
+          `/v1/admin/billing-submissions/${encodeURIComponent(submissionId)}/replay`,
+          { reqOpts: opts },
         ),
     };
   }
@@ -356,6 +865,7 @@ export class TokenSvcClient {
     authKind?: 'org' | 'admin';
     hasBody?: boolean;
     accept?: string;
+    reqOpts?: TokenSvcRequestOptions;
   }): Promise<Record<string, string>> {
     const headers: Record<string, string> = {};
     if (opts.accept) headers['Accept'] = opts.accept;
@@ -377,6 +887,12 @@ export class TokenSvcClient {
         Object.assign(headers, dynamic);
       }
     }
+    if (opts.reqOpts?.idempotencyKey) {
+      headers['Idempotency-Key'] = opts.reqOpts.idempotencyKey;
+    }
+    if (opts.reqOpts?.headers) {
+      Object.assign(headers, opts.reqOpts.headers);
+    }
     return headers;
   }
 
@@ -390,43 +906,90 @@ export class TokenSvcClient {
     return url.toString();
   }
 
-  private async request<T>(
+  private async requestText(
     method: string,
     path: string,
-    opts: { query?: Record<string, string | undefined>; body?: unknown; skipAuth?: boolean; authKind?: 'org' | 'admin' } = {},
-  ): Promise<T> {
+    opts: {
+      query?: Record<string, string | undefined>;
+      body?: unknown;
+      skipAuth?: boolean;
+      authKind?: 'org' | 'admin';
+      accept?: string;
+      reqOpts?: TokenSvcRequestOptions;
+    } = {},
+  ): Promise<string> {
     const hasBody = opts.body !== undefined;
     const headers = await this.buildHeaders({
       skipAuth: opts.skipAuth,
       authKind: opts.authKind,
       hasBody,
-      accept: 'application/json',
+      accept: opts.accept ?? 'text/plain',
+      reqOpts: opts.reqOpts,
     });
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const url = this.buildUrl(path, opts.query);
+    const bodyStr = hasBody ? JSON.stringify(opts.body) : undefined;
+    const timeoutMs = opts.reqOpts?.timeoutMs ?? this.timeoutMs;
+    const canRetry = this.maxRetries > 0 && isRetrySafe(method, opts.body, opts.reqOpts);
+    const maxAttempts = canRetry ? this.maxRetries + 1 : 1;
 
-    let res: Response;
-    try {
-      res = await this.fetchImpl(this.buildUrl(path, opts.query), {
-        method,
-        headers,
-        body: hasBody ? JSON.stringify(opts.body) : undefined,
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const { signal, cleanup } = combineSignals(opts.reqOpts?.signal, timeoutMs);
+      let res: Response;
+      try {
+        res = await this.fetchImpl(url, {
+          method,
+          headers,
+          body: bodyStr,
+          signal,
+        });
+      } catch (err) {
+        cleanup();
+        const isLast = attempt >= maxAttempts - 1;
+        const isNetworkError = err instanceof TypeError;
+        if (!isLast && isNetworkError && !opts.reqOpts?.signal?.aborted) {
+          const delay = Math.min(this.retryBaseDelayMs * 2 ** attempt * (0.5 + Math.random() * 0.5), MAX_RETRY_DELAY_MS);
+          await sleep(delay, opts.reqOpts?.signal);
+          continue;
+        }
+        throw err;
+      } finally {
+        cleanup();
+      }
+
+      if (!res.ok) {
+        const isLast = attempt >= maxAttempts - 1;
+        if (!isLast && RETRYABLE_STATUSES.has(res.status)) {
+          const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'));
+          const fallbackDelay = Math.min(
+            this.retryBaseDelayMs * 2 ** attempt * (0.5 + Math.random() * 0.5),
+            MAX_RETRY_DELAY_MS,
+          );
+          await sleep(retryAfter ?? fallbackDelay, opts.reqOpts?.signal);
+          continue;
+        }
+        const errBody = await readResponseBody(res);
+        throw toApiError(res.status, errBody, `token-svc returned HTTP ${res.status}`);
+      }
+
+      if (res.status === 204) return '';
+      return res.text();
     }
 
-    if (!res.ok) {
-      const errBody = await readResponseBody(res);
-      throw toApiError(res.status, errBody, `token-svc returned HTTP ${res.status}`);
-    }
+    throw new Error('token-svc request exhausted retry loop unexpectedly');
+  }
 
-    if (res.status === 204) {
-      return undefined as T;
-    }
-
-    const text = await res.text();
+  private async request<T>(
+    method: string,
+    path: string,
+    opts: {
+      query?: Record<string, string | undefined>;
+      body?: unknown;
+      skipAuth?: boolean;
+      authKind?: 'org' | 'admin';
+      reqOpts?: TokenSvcRequestOptions;
+    } = {},
+  ): Promise<T> {
+    const text = await this.requestText(method, path, { ...opts, accept: 'application/json' });
     if (text === '') {
       return undefined as T;
     }

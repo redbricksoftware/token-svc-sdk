@@ -29,6 +29,12 @@ export var CreditOverageStatusENUM;
     CreditOverageStatusENUM["INVOICED"] = "INVOICED";
     CreditOverageStatusENUM["DELETED_AT_STRIPE"] = "DELETED_AT_STRIPE";
 })(CreditOverageStatusENUM || (CreditOverageStatusENUM = {}));
+export var CreditRateCardStatusENUM;
+(function (CreditRateCardStatusENUM) {
+    CreditRateCardStatusENUM["DRAFT"] = "DRAFT";
+    CreditRateCardStatusENUM["PUBLISHED"] = "PUBLISHED";
+    CreditRateCardStatusENUM["RETIRED"] = "RETIRED";
+})(CreditRateCardStatusENUM || (CreditRateCardStatusENUM = {}));
 export var TokenAlertThresholdENUM;
 (function (TokenAlertThresholdENUM) {
     TokenAlertThresholdENUM["WARNING"] = "WARNING";
@@ -54,3 +60,82 @@ export var TokenBudgetBlockerENUM;
     TokenBudgetBlockerENUM["CREDITS"] = "CREDITS";
     TokenBudgetBlockerENUM["BILLING"] = "BILLING";
 })(TokenBudgetBlockerENUM || (TokenBudgetBlockerENUM = {}));
+export var MeterAggregationENUM;
+(function (MeterAggregationENUM) {
+    MeterAggregationENUM["SUM"] = "SUM";
+    MeterAggregationENUM["COUNT"] = "COUNT";
+    MeterAggregationENUM["UNIQUE_COUNT"] = "UNIQUE_COUNT";
+    MeterAggregationENUM["MAX"] = "MAX";
+    MeterAggregationENUM["LAST"] = "LAST";
+    MeterAggregationENUM["TIME_WEIGHTED"] = "TIME_WEIGHTED";
+})(MeterAggregationENUM || (MeterAggregationENUM = {}));
+export var MeterEventSourceENUM;
+(function (MeterEventSourceENUM) {
+    MeterEventSourceENUM["API"] = "API";
+    MeterEventSourceENUM["MANUAL"] = "MANUAL";
+    MeterEventSourceENUM["SYSTEM"] = "SYSTEM";
+})(MeterEventSourceENUM || (MeterEventSourceENUM = {}));
+export var PricingModelENUM;
+(function (PricingModelENUM) {
+    PricingModelENUM["PER_UNIT"] = "PER_UNIT";
+    PricingModelENUM["GRADUATED"] = "GRADUATED";
+    PricingModelENUM["VOLUME"] = "VOLUME";
+    PricingModelENUM["PACKAGE"] = "PACKAGE";
+})(PricingModelENUM || (PricingModelENUM = {}));
+export var ChargeKindENUM;
+(function (ChargeKindENUM) {
+    ChargeKindENUM["BASE_FEE"] = "BASE_FEE";
+    ChargeKindENUM["FLAT_FEE"] = "FLAT_FEE";
+})(ChargeKindENUM || (ChargeKindENUM = {}));
+export var ChargeCadenceENUM;
+(function (ChargeCadenceENUM) {
+    ChargeCadenceENUM["ONE_TIME"] = "ONE_TIME";
+    ChargeCadenceENUM["MONTHLY"] = "MONTHLY";
+    ChargeCadenceENUM["QUARTERLY"] = "QUARTERLY";
+    ChargeCadenceENUM["ANNUALLY"] = "ANNUALLY";
+})(ChargeCadenceENUM || (ChargeCadenceENUM = {}));
+export var MeterRateCardStatusENUM;
+(function (MeterRateCardStatusENUM) {
+    MeterRateCardStatusENUM["DRAFT"] = "DRAFT";
+    MeterRateCardStatusENUM["PUBLISHED"] = "PUBLISHED";
+    MeterRateCardStatusENUM["RETIRED"] = "RETIRED";
+})(MeterRateCardStatusENUM || (MeterRateCardStatusENUM = {}));
+export var MeterCapWindowENUM;
+(function (MeterCapWindowENUM) {
+    MeterCapWindowENUM["DAY"] = "DAY";
+    MeterCapWindowENUM["WEEK"] = "WEEK";
+    MeterCapWindowENUM["MONTH"] = "MONTH";
+    MeterCapWindowENUM["PERIOD"] = "PERIOD";
+})(MeterCapWindowENUM || (MeterCapWindowENUM = {}));
+export var BillingTargetTypeENUM;
+(function (BillingTargetTypeENUM) {
+    BillingTargetTypeENUM["CSV_TEMPLATE"] = "CSV_TEMPLATE";
+    BillingTargetTypeENUM["HTTP_MAPPED"] = "HTTP_MAPPED";
+    BillingTargetTypeENUM["STRIPE"] = "STRIPE";
+})(BillingTargetTypeENUM || (BillingTargetTypeENUM = {}));
+export var BillingTargetCadenceENUM;
+(function (BillingTargetCadenceENUM) {
+    BillingTargetCadenceENUM["MANUAL"] = "MANUAL";
+    BillingTargetCadenceENUM["DAILY"] = "DAILY";
+    BillingTargetCadenceENUM["WEEKLY"] = "WEEKLY";
+    BillingTargetCadenceENUM["MONTHLY"] = "MONTHLY";
+})(BillingTargetCadenceENUM || (BillingTargetCadenceENUM = {}));
+export var BillingSubmissionStatusENUM;
+(function (BillingSubmissionStatusENUM) {
+    BillingSubmissionStatusENUM["PENDING"] = "PENDING";
+    BillingSubmissionStatusENUM["SUBMITTED"] = "SUBMITTED";
+    BillingSubmissionStatusENUM["FAILED"] = "FAILED";
+})(BillingSubmissionStatusENUM || (BillingSubmissionStatusENUM = {}));
+export var MappingTransformENUM;
+(function (MappingTransformENUM) {
+    MappingTransformENUM["IDENTITY"] = "IDENTITY";
+    MappingTransformENUM["CENTS_TO_DECIMAL"] = "CENTS_TO_DECIMAL";
+    MappingTransformENUM["CENTS_TO_USD"] = "CENTS_TO_USD";
+    MappingTransformENUM["ISO_DATE"] = "ISO_DATE";
+    MappingTransformENUM["ISO_DATE_ONLY"] = "ISO_DATE_ONLY";
+    MappingTransformENUM["UPPERCASE"] = "UPPERCASE";
+    MappingTransformENUM["LOWERCASE"] = "LOWERCASE";
+    MappingTransformENUM["MICRO_TO_DECIMAL"] = "MICRO_TO_DECIMAL";
+    MappingTransformENUM["STRING"] = "STRING";
+    MappingTransformENUM["NUMBER"] = "NUMBER";
+})(MappingTransformENUM || (MappingTransformENUM = {}));

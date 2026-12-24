@@ -1,10 +1,83 @@
 import { toApiError } from './errors.js';
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_RETRY_DELAY_MS = 30_000;
+function parseRetryAfterMs(headerVal) {
+    if (!headerVal)
+        return null;
+    const trimmed = headerVal.trim();
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+        const secs = Number(trimmed);
+        if (Number.isFinite(secs) && secs >= 0) {
+            return Math.min(secs * 1000, MAX_RETRY_DELAY_MS);
+        }
+    }
+    const dateMs = Date.parse(trimmed);
+    if (!Number.isNaN(dateMs)) {
+        return Math.min(Math.max(0, dateMs - Date.now()), MAX_RETRY_DELAY_MS);
+    }
+    return null;
+}
+function hasBodyIdempotencyKey(body) {
+    if (typeof body !== 'object' || body === null)
+        return false;
+    const maybeKey = body.idempotencyKey;
+    return typeof maybeKey === 'string' && maybeKey.trim().length > 0;
+}
+function isRetrySafe(method, body, reqOpts) {
+    const upper = method.toUpperCase();
+    if (upper === 'GET' || upper === 'HEAD' || upper === 'OPTIONS')
+        return true;
+    if (reqOpts?.idempotencyKey && reqOpts.idempotencyKey.trim().length > 0)
+        return true;
+    return hasBodyIdempotencyKey(body);
+}
+function sleep(ms, signal) {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+            return;
+        }
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+}
+function combineSignals(callerSignal, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new DOMException('Request timed out', 'AbortError')), timeoutMs);
+    const onCallerAbort = () => {
+        controller.abort(callerSignal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    if (callerSignal) {
+        if (callerSignal.aborted) {
+            clearTimeout(timer);
+            controller.abort(callerSignal.reason ?? new DOMException('Aborted', 'AbortError'));
+            return { signal: controller.signal, cleanup: () => { } };
+        }
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+    return {
+        signal: controller.signal,
+        cleanup: () => {
+            clearTimeout(timer);
+            callerSignal?.removeEventListener('abort', onCallerAbort);
+        },
+    };
+}
 export class TokenSvcClient {
     baseUrl;
     apiKey;
     adminKey;
     getHeaders;
     timeoutMs;
+    maxRetries;
+    retryBaseDelayMs;
     fetchImpl;
     health;
     orgs;
@@ -12,6 +85,11 @@ export class TokenSvcClient {
     catalog;
     usage;
     budget;
+    meters;
+    fees;
+    caps;
+    billingTargets;
+    credit;
     exports;
     constructor(options) {
         if (!options?.baseUrl || typeof options.baseUrl !== 'string') {
@@ -22,28 +100,32 @@ export class TokenSvcClient {
         this.adminKey = options.adminKey;
         this.getHeaders = options.getHeaders;
         this.timeoutMs = options.timeoutMs ?? 15_000;
+        this.maxRetries = Math.max(0, options.maxRetries ?? 0);
+        this.retryBaseDelayMs = Math.max(1, options.retryBaseDelayMs ?? 250);
         this.fetchImpl = options.fetch ?? globalThis.fetch;
         this.health = {
-            healthz: () => this.request('GET', '/healthz', { skipAuth: true }),
-            readyz: () => this.request('GET', '/readyz', { skipAuth: true }),
+            healthz: (opts) => this.request('GET', '/healthz', { skipAuth: true, reqOpts: opts }),
+            readyz: (opts) => this.request('GET', '/readyz', { skipAuth: true, reqOpts: opts }),
         };
         this.orgs = {
-            list: (params) => this.request('GET', '/v1/admin/organizations', {
+            list: (params, opts) => this.request('GET', '/v1/admin/organizations', {
                 query: params
                     ? {
                         limit: params.limit !== undefined ? String(params.limit) : undefined,
                         cursor: params.cursor,
                     }
                     : undefined,
+                reqOpts: opts,
             }),
-            get: (id) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(id)}`),
-            create: (dto) => this.request('POST', '/v1/admin/organizations', { body: dto }),
-            update: (id, dto) => this.request('PATCH', `/v1/admin/organizations/${encodeURIComponent(id)}`, { body: dto }),
-            getWebhooks: (orgId) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks`),
-            updateWebhooks: (orgId, dto) => this.request('PUT', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks`, {
+            get: (id, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(id)}`, { reqOpts: opts }),
+            create: (dto, opts) => this.request('POST', '/v1/admin/organizations', { body: dto, reqOpts: opts }),
+            update: (id, dto, opts) => this.request('PATCH', `/v1/admin/organizations/${encodeURIComponent(id)}`, { body: dto, reqOpts: opts }),
+            getWebhooks: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks`, { reqOpts: opts }),
+            updateWebhooks: (orgId, dto, opts) => this.request('PUT', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks`, {
                 body: dto,
+                reqOpts: opts,
             }),
-            listUsage: (orgId, params) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/usage`, {
+            listUsage: (orgId, params, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/usage`, {
                 query: params
                     ? {
                         from: params.from,
@@ -54,45 +136,50 @@ export class TokenSvcClient {
                         cursor: params.cursor,
                     }
                     : undefined,
+                reqOpts: opts,
             }),
         };
         this.apiKeys = {
-            listOrgKeys: (orgId) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/api-keys`),
-            createOrgKey: (orgId, dto) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/api-keys`, { body: dto }),
-            revokeOrgKey: (orgId, keyId) => this.request('DELETE', `/v1/admin/organizations/${encodeURIComponent(orgId)}/api-keys/${encodeURIComponent(keyId)}`),
-            listAdminKeys: () => this.request('GET', '/v1/admin/api-keys'),
-            createAdminKey: (dto) => this.request('POST', '/v1/admin/api-keys', { body: dto }),
-            revokeAdminKey: (keyId) => this.request('DELETE', `/v1/admin/api-keys/${encodeURIComponent(keyId)}`),
+            listOrgKeys: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/api-keys`, { reqOpts: opts }),
+            createOrgKey: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/api-keys`, { body: dto, reqOpts: opts }),
+            revokeOrgKey: (orgId, keyId, opts) => this.request('DELETE', `/v1/admin/organizations/${encodeURIComponent(orgId)}/api-keys/${encodeURIComponent(keyId)}`, { reqOpts: opts }),
+            listAdminKeys: (opts) => this.request('GET', '/v1/admin/api-keys', { reqOpts: opts }),
+            createAdminKey: (dto, opts) => this.request('POST', '/v1/admin/api-keys', { body: dto, reqOpts: opts }),
+            revokeAdminKey: (keyId, opts) => this.request('DELETE', `/v1/admin/api-keys/${encodeURIComponent(keyId)}`, { reqOpts: opts }),
         };
         this.catalog = {
-            listLlms: () => this.request('GET', '/v1/catalog/llms'),
-            listModels: (params) => this.request('GET', '/v1/catalog/models', {
+            listLlms: (opts) => this.request('GET', '/v1/catalog/llms', { reqOpts: opts }),
+            listModels: (params, opts) => this.request('GET', '/v1/catalog/models', {
                 query: params
                     ? {
                         llm: params.llm,
                         includeInactive: params.includeInactive !== undefined ? String(params.includeInactive) : undefined,
                     }
                     : undefined,
+                reqOpts: opts,
             }),
-            listCapabilities: (params) => this.request('GET', '/v1/catalog/models/capabilities', {
+            listCapabilities: (params, opts) => this.request('GET', '/v1/catalog/models/capabilities', {
                 query: params
                     ? {
                         provider: params.provider,
                         modelSlug: params.modelSlug,
                     }
                     : undefined,
+                reqOpts: opts,
             }),
-            createLlm: (dto) => this.request('POST', '/v1/admin/catalog/llms', { body: dto }),
-            createModel: (dto) => this.request('POST', '/v1/admin/catalog/models', { body: dto }),
-            listModelPrices: (modelId) => this.request('GET', `/v1/admin/catalog/models/${encodeURIComponent(modelId)}/prices`),
-            setModelPrice: (modelId, dto) => this.request('POST', `/v1/admin/catalog/models/${encodeURIComponent(modelId)}/prices`, { body: dto }),
+            createLlm: (dto, opts) => this.request('POST', '/v1/admin/catalog/llms', { body: dto, reqOpts: opts }),
+            createModel: (dto, opts) => this.request('POST', '/v1/admin/catalog/models', { body: dto, reqOpts: opts }),
+            listModelPrices: (modelId, opts) => this.request('GET', `/v1/admin/catalog/models/${encodeURIComponent(modelId)}/prices`, { reqOpts: opts }),
+            setModelPrice: (modelId, dto, opts) => this.request('POST', `/v1/admin/catalog/models/${encodeURIComponent(modelId)}/prices`, { body: dto, reqOpts: opts }),
         };
         this.usage = {
-            record: (dto) => this.request('POST', '/v1/usage', { body: dto, authKind: 'org' }),
-            recordAdmin: (dto) => this.request('POST', '/v1/admin/usage', { body: dto }),
-            getRollups: (orgId, params) => this.request('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/rollups`, { query: { from: params.from, to: params.to } }),
-            getBreakdown: (orgId, params) => this.request('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/breakdown`, { query: { from: params.from, to: params.to, by: params.by } }),
-            getCrossOrgCostSummary: (params) => this.request('GET', '/v1/admin/cost/cross-org-summary', {
+            record: (dto, opts) => this.request('POST', '/v1/usage', { body: dto, authKind: 'org', reqOpts: opts }),
+            recordBatch: (dto, opts) => this.request('POST', '/v1/usage/batch', { body: dto, authKind: 'org', reqOpts: opts }),
+            recordAdmin: (dto, opts) => this.request('POST', '/v1/admin/usage', { body: dto, reqOpts: opts }),
+            recordAdminBatch: (dto, opts) => this.request('POST', '/v1/admin/usage/batch', { body: dto, reqOpts: opts }),
+            getRollups: (orgId, params, opts) => this.request('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/rollups`, { query: { from: params.from, to: params.to }, reqOpts: opts }),
+            getBreakdown: (orgId, params, opts) => this.request('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/breakdown`, { query: { from: params.from, to: params.to, by: params.by }, reqOpts: opts }),
+            getCrossOrgCostSummary: (params, opts) => this.request('GET', '/v1/admin/cost/cross-org-summary', {
                 query: params
                     ? {
                         asOf: params.asOf,
@@ -100,28 +187,88 @@ export class TokenSvcClient {
                         cursor: params.cursor,
                     }
                     : undefined,
+                reqOpts: opts,
             }),
         };
         this.budget = {
-            check: (orgId) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/check`),
-            getBalance: (orgId) => this.request('GET', `/v1/organizations/${encodeURIComponent(orgId)}/credit/balance`),
-            estimate: (orgId, dto) => this.request('POST', `/v1/organizations/${encodeURIComponent(orgId)}/credit/estimate`, {
-                body: dto,
+            check: (orgId, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/check`, { reqOpts: opts }),
+            getBalance: (orgId, opts) => this.request('GET', `/v1/organizations/${encodeURIComponent(orgId)}/credit/balance`, {
+                authKind: 'org',
+                reqOpts: opts,
             }),
-            getPolicy: (orgId) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/policy`),
-            updatePolicy: (orgId, dto) => this.request('PATCH', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/policy`, {
+            estimate: (orgId, dto, opts) => this.request('POST', `/v1/organizations/${encodeURIComponent(orgId)}/credit/estimate`, {
                 body: dto,
+                authKind: 'org',
+                reqOpts: opts,
             }),
-            grant: (orgId, dto) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/grants`, {
+            getPolicy: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/policy`, { reqOpts: opts }),
+            updatePolicy: (orgId, dto, opts) => this.request('PATCH', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/policy`, {
                 body: dto,
+                reqOpts: opts,
             }),
-            reserve: (orgId, dto) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/reserve`, { body: dto }),
-            release: (orgId, dto) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/release`, { body: dto }),
-            consume: (orgId, dto) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/consume`, { body: dto }),
-            extend: (orgId, dto) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/extend`, { body: dto }),
+            setMetering: (orgId, dto, opts) => this.request('PUT', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/metering`, { body: dto, reqOpts: opts }),
+            listGrants: (orgId, params, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/grants`, {
+                query: params
+                    ? {
+                        limit: params.limit !== undefined ? String(params.limit) : undefined,
+                        cursor: params.cursor,
+                    }
+                    : undefined,
+                reqOpts: opts,
+            }),
+            grant: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/grants`, {
+                body: dto,
+                reqOpts: opts,
+            }),
+            reserve: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/reserve`, { body: dto, reqOpts: opts }),
+            release: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/release`, { body: dto, reqOpts: opts }),
+            consume: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/consume`, { body: dto, reqOpts: opts }),
+            extend: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/extend`, { body: dto, reqOpts: opts }),
+        };
+        this.credit = {
+            getPeg: (opts) => this.request('GET', '/v1/admin/credit/peg', { reqOpts: opts }),
+            setPeg: (dto, opts) => this.request('POST', '/v1/admin/credit/peg', { body: dto, reqOpts: opts }),
+            listRateCards: (params, opts) => this.request('GET', '/v1/admin/credit/rate-cards', {
+                query: params
+                    ? {
+                        status: params.status,
+                        llmSlug: params.llmSlug,
+                        modelSlug: params.modelSlug,
+                    }
+                    : undefined,
+                reqOpts: opts,
+            }),
+            getRateCard: (id, opts) => this.request('GET', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}`, { reqOpts: opts }),
+            createRateCard: (dto, opts) => this.request('POST', '/v1/admin/credit/rate-cards', { body: dto, reqOpts: opts }),
+            updateRateCard: (id, dto, opts) => this.request('PATCH', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}`, {
+                body: dto,
+                reqOpts: opts,
+            }),
+            deleteRateCard: (id, opts) => this.request('DELETE', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}`, { reqOpts: opts }),
+            publishRateCard: (id, dto, opts) => this.request('POST', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}/publish`, {
+                body: dto,
+                reqOpts: opts,
+            }),
+            retireRateCard: (id, opts) => this.request('POST', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}/retire`, {
+                reqOpts: opts,
+            }),
+            getRateCardMarginReadout: (id, opts) => this.request('GET', `/v1/admin/credit/rate-cards/${encodeURIComponent(id)}/margin-readout`, { reqOpts: opts }),
+            listPublicRateCards: (opts) => this.request('GET', '/v1/credit/rate-cards', {
+                authKind: 'org',
+                reqOpts: opts,
+            }),
+            getReconciliation: (params, opts) => this.request('GET', '/v1/admin/credit/reconciliation', {
+                query: {
+                    orgId: params.orgId,
+                    from: params.from,
+                    to: params.to,
+                    groupBy: params.groupBy,
+                },
+                reqOpts: opts,
+            }),
         };
         this.exports = {
-            list: (params) => this.request('GET', '/v1/admin/billing-exports', {
+            list: (params, opts) => this.request('GET', '/v1/admin/billing-exports', {
                 query: params
                     ? {
                         orgId: params.orgId,
@@ -130,9 +277,91 @@ export class TokenSvcClient {
                         cursor: params.cursor,
                     }
                     : undefined,
+                reqOpts: opts,
             }),
-            trigger: (orgId, dto) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/billing-export/run`, { body: dto }),
-            createSignedDownloadUrl: (orgId, exportId) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/exports/${encodeURIComponent(exportId)}/signed-url`),
+            trigger: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/billing-export/run`, { body: dto, reqOpts: opts }),
+            createSignedDownloadUrl: (orgId, exportId, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/exports/${encodeURIComponent(exportId)}/signed-url`, { reqOpts: opts }),
+        };
+        this.meters = {
+            list: (opts) => this.request('GET', '/v1/admin/meters', { reqOpts: opts }),
+            create: (dto, opts) => this.request('POST', '/v1/admin/meters', { body: dto, reqOpts: opts }),
+            update: (id, dto, opts) => this.request('PATCH', `/v1/admin/meters/${encodeURIComponent(id)}`, { body: dto, reqOpts: opts }),
+            listRateCards: (meterId, opts) => this.request('GET', `/v1/admin/meters/${encodeURIComponent(meterId)}/rate-cards`, { reqOpts: opts }),
+            createRateCard: (meterId, dto, opts) => this.request('POST', `/v1/admin/meters/${encodeURIComponent(meterId)}/rate-cards`, { body: dto, reqOpts: opts }),
+            publishRateCard: (id, opts) => this.request('POST', `/v1/admin/meters/rate-cards/${encodeURIComponent(id)}/publish`, { reqOpts: opts }),
+            retireRateCard: (id, opts) => this.request('POST', `/v1/admin/meters/rate-cards/${encodeURIComponent(id)}/retire`, { reqOpts: opts }),
+            simulateRateCard: (id, dto, opts) => this.request('POST', `/v1/admin/meters/rate-cards/${encodeURIComponent(id)}/simulate`, { body: dto, reqOpts: opts }),
+            record: (dto, opts) => this.request('POST', '/v1/meter-events', { body: dto, authKind: 'org', reqOpts: opts }),
+            recordBatch: (dto, opts) => this.request('POST', '/v1/meter-events/batch', {
+                body: dto,
+                authKind: 'org',
+                reqOpts: opts,
+            }),
+            recordAdmin: (dto, opts) => this.request('POST', '/v1/admin/meter-events', { body: dto, reqOpts: opts }),
+            recordAdminBatch: (dto, opts) => this.request('POST', '/v1/admin/meter-events/batch', { body: dto, reqOpts: opts }),
+            listOrgEvents: (orgId, params, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-events`, {
+                query: params
+                    ? {
+                        meterSlug: params.meterSlug,
+                        from: params.from,
+                        to: params.to,
+                        limit: params.limit !== undefined ? String(params.limit) : undefined,
+                        cursor: params.cursor,
+                    }
+                    : undefined,
+                reqOpts: opts,
+            }),
+            voidEvent: (orgId, eventId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-events/${encodeURIComponent(eventId)}/void`, { body: dto, reqOpts: opts }),
+            getOrgRatingSummary: (orgId, params, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/rating-summary`, { query: { from: params.from, to: params.to }, reqOpts: opts }),
+        };
+        this.fees = {
+            list: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/fee-schedules`, { reqOpts: opts }),
+            create: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/fee-schedules`, { body: dto, reqOpts: opts }),
+            update: (orgId, feeId, dto, opts) => this.request('PATCH', `/v1/admin/organizations/${encodeURIComponent(orgId)}/fee-schedules/${encodeURIComponent(feeId)}`, { body: dto, reqOpts: opts }),
+            delete: (orgId, feeId, opts) => this.request('DELETE', `/v1/admin/organizations/${encodeURIComponent(orgId)}/fee-schedules/${encodeURIComponent(feeId)}`, { reqOpts: opts }),
+        };
+        this.caps = {
+            list: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-caps`, { reqOpts: opts }),
+            create: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-caps`, { body: dto, reqOpts: opts }),
+            update: (orgId, capId, dto, opts) => this.request('PATCH', `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-caps/${encodeURIComponent(capId)}`, { body: dto, reqOpts: opts }),
+            delete: (orgId, capId, opts) => this.request('DELETE', `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-caps/${encodeURIComponent(capId)}`, { reqOpts: opts }),
+            check: (orgId, meterSlug, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/meters/${encodeURIComponent(meterSlug)}/check`, { body: dto ?? {}, reqOpts: opts }),
+            checkOrg: (meterSlug, dto, opts) => this.request('POST', `/v1/meters/${encodeURIComponent(meterSlug)}/check`, { body: dto ?? {}, authKind: 'org', reqOpts: opts }),
+        };
+        this.billingTargets = {
+            list: (params, opts) => this.request('GET', '/v1/admin/billing-targets', {
+                query: params ? { orgId: params.orgId } : undefined,
+                reqOpts: opts,
+            }),
+            get: (id, opts) => this.request('GET', `/v1/admin/billing-targets/${encodeURIComponent(id)}`, { reqOpts: opts }),
+            create: (dto, opts) => this.request('POST', '/v1/admin/billing-targets', { body: dto, reqOpts: opts }),
+            update: (id, dto, opts) => this.request('PATCH', `/v1/admin/billing-targets/${encodeURIComponent(id)}`, {
+                body: dto,
+                reqOpts: opts,
+            }),
+            delete: (id, opts) => this.request('DELETE', `/v1/admin/billing-targets/${encodeURIComponent(id)}`, { reqOpts: opts }),
+            preview: (id, dto, opts) => this.request('POST', `/v1/admin/billing-targets/${encodeURIComponent(id)}/preview`, { body: dto, reqOpts: opts }),
+            submit: (id, dto, opts) => this.request('POST', `/v1/admin/billing-targets/${encodeURIComponent(id)}/submit`, {
+                body: dto,
+                reqOpts: opts,
+            }),
+            listSubmissions: (params, opts) => this.request('GET', '/v1/admin/billing-submissions', {
+                query: params
+                    ? {
+                        targetId: params.targetId,
+                        orgId: params.orgId,
+                        status: params.status,
+                        limit: params.limit !== undefined ? String(params.limit) : undefined,
+                        cursor: params.cursor,
+                    }
+                    : undefined,
+                reqOpts: opts,
+            }),
+            downloadSubmissionCsv: (submissionId, opts) => this.requestText('GET', `/v1/admin/billing-submissions/${encodeURIComponent(submissionId)}/csv`, {
+                accept: 'text/csv',
+                reqOpts: opts,
+            }),
+            replaySubmission: (submissionId, opts) => this.request('POST', `/v1/admin/billing-submissions/${encodeURIComponent(submissionId)}/replay`, { reqOpts: opts }),
         };
     }
     async buildHeaders(opts) {
@@ -161,6 +390,12 @@ export class TokenSvcClient {
                 Object.assign(headers, dynamic);
             }
         }
+        if (opts.reqOpts?.idempotencyKey) {
+            headers['Idempotency-Key'] = opts.reqOpts.idempotencyKey;
+        }
+        if (opts.reqOpts?.headers) {
+            Object.assign(headers, opts.reqOpts.headers);
+        }
         return headers;
     }
     buildUrl(path, query) {
@@ -173,36 +408,64 @@ export class TokenSvcClient {
         }
         return url.toString();
     }
-    async request(method, path, opts = {}) {
+    async requestText(method, path, opts = {}) {
         const hasBody = opts.body !== undefined;
         const headers = await this.buildHeaders({
             skipAuth: opts.skipAuth,
             authKind: opts.authKind,
             hasBody,
-            accept: 'application/json',
+            accept: opts.accept ?? 'text/plain',
+            reqOpts: opts.reqOpts,
         });
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-        let res;
-        try {
-            res = await this.fetchImpl(this.buildUrl(path, opts.query), {
-                method,
-                headers,
-                body: hasBody ? JSON.stringify(opts.body) : undefined,
-                signal: controller.signal,
-            });
+        const url = this.buildUrl(path, opts.query);
+        const bodyStr = hasBody ? JSON.stringify(opts.body) : undefined;
+        const timeoutMs = opts.reqOpts?.timeoutMs ?? this.timeoutMs;
+        const canRetry = this.maxRetries > 0 && isRetrySafe(method, opts.body, opts.reqOpts);
+        const maxAttempts = canRetry ? this.maxRetries + 1 : 1;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            const { signal, cleanup } = combineSignals(opts.reqOpts?.signal, timeoutMs);
+            let res;
+            try {
+                res = await this.fetchImpl(url, {
+                    method,
+                    headers,
+                    body: bodyStr,
+                    signal,
+                });
+            }
+            catch (err) {
+                cleanup();
+                const isLast = attempt >= maxAttempts - 1;
+                const isNetworkError = err instanceof TypeError;
+                if (!isLast && isNetworkError && !opts.reqOpts?.signal?.aborted) {
+                    const delay = Math.min(this.retryBaseDelayMs * 2 ** attempt * (0.5 + Math.random() * 0.5), MAX_RETRY_DELAY_MS);
+                    await sleep(delay, opts.reqOpts?.signal);
+                    continue;
+                }
+                throw err;
+            }
+            finally {
+                cleanup();
+            }
+            if (!res.ok) {
+                const isLast = attempt >= maxAttempts - 1;
+                if (!isLast && RETRYABLE_STATUSES.has(res.status)) {
+                    const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'));
+                    const fallbackDelay = Math.min(this.retryBaseDelayMs * 2 ** attempt * (0.5 + Math.random() * 0.5), MAX_RETRY_DELAY_MS);
+                    await sleep(retryAfter ?? fallbackDelay, opts.reqOpts?.signal);
+                    continue;
+                }
+                const errBody = await readResponseBody(res);
+                throw toApiError(res.status, errBody, `token-svc returned HTTP ${res.status}`);
+            }
+            if (res.status === 204)
+                return '';
+            return res.text();
         }
-        finally {
-            clearTimeout(timer);
-        }
-        if (!res.ok) {
-            const errBody = await readResponseBody(res);
-            throw toApiError(res.status, errBody, `token-svc returned HTTP ${res.status}`);
-        }
-        if (res.status === 204) {
-            return undefined;
-        }
-        const text = await res.text();
+        throw new Error('token-svc request exhausted retry loop unexpectedly');
+    }
+    async request(method, path, opts = {}) {
+        const text = await this.requestText(method, path, { ...opts, accept: 'application/json' });
         if (text === '') {
             return undefined;
         }

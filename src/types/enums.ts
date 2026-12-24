@@ -29,6 +29,12 @@ export enum CreditOverageStatusENUM {
   DELETED_AT_STRIPE = 'DELETED_AT_STRIPE',
 }
 
+export enum CreditRateCardStatusENUM {
+  DRAFT = 'DRAFT',
+  PUBLISHED = 'PUBLISHED',
+  RETIRED = 'RETIRED',
+}
+
 export enum TokenAlertThresholdENUM {
   WARNING = 'WARNING',
   CUTOFF = 'CUTOFF',
@@ -52,4 +58,83 @@ export enum TokenBudgetBlockerENUM {
   YEAR = 'YEAR',
   CREDITS = 'CREDITS',
   BILLING = 'BILLING',
+}
+
+export enum MeterAggregationENUM {
+  SUM = 'SUM',
+  COUNT = 'COUNT',
+  UNIQUE_COUNT = 'UNIQUE_COUNT',
+  MAX = 'MAX',
+  LAST = 'LAST',
+  TIME_WEIGHTED = 'TIME_WEIGHTED',
+}
+
+export enum MeterEventSourceENUM {
+  API = 'API',
+  MANUAL = 'MANUAL',
+  SYSTEM = 'SYSTEM',
+}
+
+export enum PricingModelENUM {
+  PER_UNIT = 'PER_UNIT',
+  GRADUATED = 'GRADUATED',
+  VOLUME = 'VOLUME',
+  PACKAGE = 'PACKAGE',
+}
+
+export enum ChargeKindENUM {
+  BASE_FEE = 'BASE_FEE',
+  FLAT_FEE = 'FLAT_FEE',
+}
+
+export enum ChargeCadenceENUM {
+  ONE_TIME = 'ONE_TIME',
+  MONTHLY = 'MONTHLY',
+  QUARTERLY = 'QUARTERLY',
+  ANNUALLY = 'ANNUALLY',
+}
+
+export enum MeterRateCardStatusENUM {
+  DRAFT = 'DRAFT',
+  PUBLISHED = 'PUBLISHED',
+  RETIRED = 'RETIRED',
+}
+
+export enum MeterCapWindowENUM {
+  DAY = 'DAY',
+  WEEK = 'WEEK',
+  MONTH = 'MONTH',
+  PERIOD = 'PERIOD',
+}
+
+export enum BillingTargetTypeENUM {
+  CSV_TEMPLATE = 'CSV_TEMPLATE',
+  HTTP_MAPPED = 'HTTP_MAPPED',
+  STRIPE = 'STRIPE',
+}
+
+export enum BillingTargetCadenceENUM {
+  MANUAL = 'MANUAL',
+  DAILY = 'DAILY',
+  WEEKLY = 'WEEKLY',
+  MONTHLY = 'MONTHLY',
+}
+
+export enum BillingSubmissionStatusENUM {
+  PENDING = 'PENDING',
+  SUBMITTED = 'SUBMITTED',
+  FAILED = 'FAILED',
+}
+
+export enum MappingTransformENUM {
+  IDENTITY = 'IDENTITY',
+  CENTS_TO_DECIMAL = 'CENTS_TO_DECIMAL',
+  CENTS_TO_USD = 'CENTS_TO_USD',
+  ISO_DATE = 'ISO_DATE',
+  ISO_DATE_ONLY = 'ISO_DATE_ONLY',
+  UPPERCASE = 'UPPERCASE',
+  LOWERCASE = 'LOWERCASE',
+  MICRO_TO_DECIMAL = 'MICRO_TO_DECIMAL',
+  STRING = 'STRING',
+  NUMBER = 'NUMBER',
 }

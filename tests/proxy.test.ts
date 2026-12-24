@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import type { ServerResponse } from 'node:http';
 import {
   createFetchProxyHandler,
@@ -14,24 +14,32 @@ function createMockNodeResponse() {
   let statusCode = 200;
   let ended = false;
 
-  const res = {
+  const stream = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      callback();
+    },
+    final(callback) {
+      ended = true;
+      callback();
+    },
+  });
+
+  const res = Object.assign(stream, {
     headersSent: false,
-    set statusCode(val: number) {
-      statusCode = val;
-    },
-    get statusCode() {
-      return statusCode;
-    },
     setHeader(name: string, value: string) {
       headers[name.toLowerCase()] = value;
     },
-    end(chunk?: string | Buffer) {
-      if (chunk !== undefined) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      }
-      ended = true;
+  }) as unknown as ServerResponse;
+
+  Object.defineProperty(res, 'statusCode', {
+    get: () => statusCode,
+    set: (val: number) => {
+      statusCode = val;
     },
-  } as unknown as ServerResponse;
+    enumerable: true,
+    configurable: true,
+  });
 
   return {
     res,
@@ -74,6 +82,21 @@ describe('validateAndStripProxyPath', () => {
       ok: false,
       status: 403,
       message: 'internal paths are not proxied',
+    });
+  });
+
+  it('only strips mount prefix at a segment boundary', () => {
+    expect(validateAndStripProxyPath('/admin', '/admin')).toEqual({
+      ok: true,
+      path: '/',
+    });
+    expect(validateAndStripProxyPath('/admin/v1/orgs', '/admin')).toEqual({
+      ok: true,
+      path: '/v1/orgs',
+    });
+    expect(validateAndStripProxyPath('/admin2/v1/orgs', '/admin')).toEqual({
+      ok: true,
+      path: '/admin2/v1/orgs',
     });
   });
 
@@ -246,5 +269,82 @@ describe('createNodeProxyHandler', () => {
     await handler(rawReq, rawRes.res);
     expect(rawRes.getStatus()).toBe(204);
     expect(mockFetch.mock.calls[0][1]?.body).toBe('{"name":"raw"}');
+  });
+
+  it('streams multi-chunk upstream responses without buffering', async () => {
+    const encoder = new TextEncoder();
+    const upstreamBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('id,cost\n'));
+        controller.enqueue(encoder.encode('1,100\n'));
+        controller.close();
+      },
+    });
+    const mockFetch = jest.fn<typeof fetch>().mockResolvedValue(
+      new Response(upstreamBody, {
+        status: 200,
+        headers: { 'content-type': 'text/csv' },
+      }),
+    );
+    const handler = createNodeProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      fetch: mockFetch,
+    });
+    const req = Object.assign(Readable.from([]), {
+      method: 'GET',
+      url: '/v1/admin/organizations/org-1/usage.csv',
+      headers: {},
+    }) as unknown as NodeProxyRequest;
+    const mockRes = createMockNodeResponse();
+    await handler(req, mockRes.res);
+    expect(mockRes.getStatus()).toBe(200);
+    expect(mockRes.getHeaders()['content-type']).toBe('text/csv');
+    expect(mockRes.getBody()).toBe('id,cost\n1,100\n');
+    expect(mockRes.isEnded()).toBe(true);
+  });
+
+  it('injects getUpstreamHeaders and maps 503, 500, network, and timeout errors in node proxy', async () => {
+    const f503 = jest.fn<typeof fetch>().mockResolvedValue(new Response('secret', { status: 503 }));
+    const h503 = createNodeProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      getUpstreamHeaders: async () => ({ 'X-Trace-Id': 'tr-1' }),
+      fetch: f503,
+    });
+    const req = Object.assign(Readable.from([]), { method: 'PATCH', url: '/v1/admin/organizations/o1', headers: {} }) as unknown as NodeProxyRequest;
+    const res503 = createMockNodeResponse();
+    await h503(req, res503.res);
+    expect(res503.getStatus()).toBe(503);
+    expect((f503.mock.calls[0][1]?.headers as Headers).get('x-trace-id')).toBe('tr-1');
+
+    const f500 = jest.fn<typeof fetch>().mockResolvedValue(new Response('boom', { status: 500 }));
+    const res500 = createMockNodeResponse();
+    await createNodeProxyHandler({ baseUrl: 'http://token-svc:3001', apiKey: 'k', fetch: f500 })(
+      Object.assign(Readable.from([]), { method: 'PUT', url: '/v1/x', headers: {} }) as unknown as NodeProxyRequest,
+      res500.res,
+    );
+    expect(res500.getStatus()).toBe(502);
+
+    const fNet = jest.fn<typeof fetch>().mockRejectedValue(new Error('ECONNREFUSED'));
+    const resNet = createMockNodeResponse();
+    await createNodeProxyHandler({ baseUrl: 'http://token-svc:3001', apiKey: 'k', fetch: fNet })(
+      Object.assign(Readable.from([]), { method: 'DELETE', url: '/v1/x', headers: {} }) as unknown as NodeProxyRequest,
+      resNet.res,
+    );
+    expect(resNet.getStatus()).toBe(502);
+
+    const fTimeout = jest.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      await new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+      return new Response('never');
+    });
+    const resTimeout = createMockNodeResponse();
+    await createNodeProxyHandler({ baseUrl: 'http://token-svc:3001', apiKey: 'k', timeoutMs: 20, fetch: fTimeout })(
+      Object.assign(Readable.from([]), { method: 'GET', url: '/v1/x', headers: {} }) as unknown as NodeProxyRequest,
+      resTimeout.res,
+    );
+    expect(resTimeout.getStatus()).toBe(504);
   });
 });

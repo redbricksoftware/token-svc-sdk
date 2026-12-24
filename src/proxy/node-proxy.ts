@@ -1,4 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import {
   applyUpstreamAuth,
   validateAndStripProxyPath,
@@ -149,8 +152,19 @@ export function createNodeProxyHandler(
       if (val) res.setHeader(h, val);
     }
 
-    if (upstream.status === 204) {
+    if (upstream.status === 204 || upstream.body === null) {
       res.end();
+      return;
+    }
+
+    if (typeof res.write === 'function' && typeof res.once === 'function') {
+      try {
+        await pipeline(Readable.fromWeb(upstream.body as NodeWebReadableStream<Uint8Array>), res);
+      } catch {
+        if (!res.writableEnded) {
+          res.end();
+        }
+      }
       return;
     }
 

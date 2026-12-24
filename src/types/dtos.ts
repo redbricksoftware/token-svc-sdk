@@ -1,9 +1,21 @@
 import type {
   BillingModeENUM,
+  BillingSubmissionStatusENUM,
+  BillingTargetCadenceENUM,
+  BillingTargetTypeENUM,
+  ChargeCadenceENUM,
+  ChargeKindENUM,
   CreditBillingPeriodENUM,
   CreditCapWindowENUM,
   CreditGrantSourceENUM,
   CreditOverageStatusENUM,
+  CreditRateCardStatusENUM,
+  MappingTransformENUM,
+  MeterAggregationENUM,
+  MeterCapWindowENUM,
+  MeterEventSourceENUM,
+  MeterRateCardStatusENUM,
+  PricingModelENUM,
   TokenApiKeyScopeENUM,
   TokenBillingExportStatusENUM,
   TokenBudgetBlockerENUM,
@@ -238,6 +250,8 @@ export interface PostUsageDTO {
   durationSec?: string;
   characterCount?: string;
   idempotencyKey?: string;
+  creditReservationId?: string;
+  rateCardSlug?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -245,6 +259,24 @@ export interface PostAdminUsageDTO extends PostUsageDTO {
   orgId: string;
   billable?: boolean;
   waivedReason?: string;
+}
+
+export interface PostUsageBatchDTO {
+  events: PostUsageDTO[];
+}
+
+export interface PostAdminUsageBatchDTO {
+  events: PostAdminUsageDTO[];
+}
+
+export type BatchUsageItemResultDTO =
+  | { index: number; ok: true; data: UsageEventResponseDTO }
+  | { index: number; ok: false; status: number; code: string; message: string };
+
+export interface BatchUsageResponseDTO {
+  succeededCount: number;
+  failedCount: number;
+  results: BatchUsageItemResultDTO[];
 }
 
 export interface UsageBalancesDTO {
@@ -277,6 +309,9 @@ export interface UsageEventRowDTO {
   cacheReadTokens: string;
   costCents: string | null;
   currency: string;
+  creditsChargedMicro?: string;
+  billable?: boolean;
+  waivedReason?: string | null;
   idempotencyKey: string | null;
   metadata: Record<string, unknown> | null;
   createdAt: string;
@@ -407,11 +442,21 @@ export interface BudgetVerdictDTO {
 
 // --- Credit Policy, Check, Estimate, Grants & Reservations ---
 
+export interface CreditCapWarningDTO {
+  kind: 'DAILY_WARNING' | 'WEEKLY_WARNING' | 'PERIOD_THRESHOLD' | 'METER_SOFT_CAP';
+  window?: string | null;
+  meterSlug?: string | null;
+  used: string;
+  limit: string;
+}
+
 export interface CreditVerdictDTO {
   configured: boolean;
   canProceed: boolean;
   blockedBy: TokenBudgetBlockerENUM | null;
   boundWindow?: CreditCapWindowENUM | null;
+  softCapExceeded?: boolean;
+  warnings?: CreditCapWarningDTO[];
   billingMode: BillingModeENUM;
   allotmentCredits: string;
   grantedCredits: string;
@@ -500,6 +545,141 @@ export interface CreditGrantRowDTO {
   createdAt: string;
 }
 
+export type ListCreditGrantsParams = CursorPageParams;
+
+export interface SetCreditMeteringDTO {
+  metered: boolean;
+  reason: string;
+}
+
+export interface CreditMeteringResponseDTO {
+  metered: boolean;
+  changed: boolean;
+}
+
+// --- Credit Peg, Rate Cards (Token-to-Credit Ratios & Margins) & Reconciliation ---
+
+export interface CreditPegDTO {
+  id?: string;
+  creditValueMicroCents: string;
+  effectiveFrom?: string;
+  createdBy?: string;
+  createdAt?: string;
+}
+
+export interface SetCreditPegDTO {
+  creditValueMicroCents: string;
+  effectiveFrom: string;
+  createdBy?: string;
+}
+
+export interface CreditRateCardDTO {
+  id: string;
+  slug: string;
+  version: string;
+  status: CreditRateCardStatusENUM;
+  llmSlug: string;
+  modelSlug: string;
+  inPerCredit: number;
+  outPerCredit: number;
+  cacheReadPerCredit: number;
+  cacheWritePerCredit: number;
+  marginTargetBps: number;
+  marginFloorBps: number;
+  computedBlendedMarginBps: number | null;
+  modelPriceIdAtPublish: string | null;
+  rateChangeNote: string | null;
+  publishedAt: string | null;
+  publishedBy: string | null;
+  createdAt: string;
+  revision: number;
+}
+
+export interface CreateCreditRateCardDTO {
+  slug: string;
+  version: string;
+  llmSlug: string;
+  modelSlug: string;
+  inPerCredit: number;
+  outPerCredit: number;
+  cacheReadPerCredit: number;
+  cacheWritePerCredit: number;
+  marginTargetBps?: number;
+  marginFloorBps?: number;
+  rateChangeNote?: string;
+}
+
+export interface UpdateCreditRateCardDTO {
+  expectedRevision: number;
+  llmSlug?: string;
+  modelSlug?: string;
+  inPerCredit?: number;
+  outPerCredit?: number;
+  cacheReadPerCredit?: number;
+  cacheWritePerCredit?: number;
+  marginTargetBps?: number;
+  marginFloorBps?: number;
+  rateChangeNote?: string | null;
+}
+
+export interface PublishCreditRateCardDTO {
+  expectedRevision: number;
+  publishedBy?: string;
+}
+
+export interface ListCreditRateCardsParams {
+  status?: CreditRateCardStatusENUM;
+  llmSlug?: string;
+  modelSlug?: string;
+}
+
+export interface CreditRateCardMarginPerTypeDTO {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface CreditRateCardMarginReadoutDTO {
+  rateCardId: string;
+  slug: string;
+  version: string;
+  llmSlug: string;
+  modelSlug: string;
+  modelPriceId: string;
+  creditValueMicroCents: string;
+  costPerCreditMicroCents: CreditRateCardMarginPerTypeDTO;
+  perTypeMarginBps: CreditRateCardMarginPerTypeDTO;
+  blendedMarginBps: number;
+  marginTargetBps: number;
+  marginFloorBps: number;
+  admissible: boolean;
+}
+
+export interface CreditReconciliationParams {
+  orgId?: string;
+  from: string;
+  to: string;
+  groupBy?: 'org' | 'model' | 'period';
+}
+
+export interface CreditReconciliationRowDTO {
+  key: string;
+  eventCount: string;
+  totalCreditsMicro: string;
+  revenueMicroCents: string;
+  costMicroCents: string;
+  realizedMarginBps: number | null;
+}
+
+export interface CreditReconciliationResponseDTO {
+  from: string;
+  to: string;
+  groupBy: 'org' | 'model' | 'period';
+  creditValueMicroCents: string | null;
+  items: CreditReconciliationRowDTO[];
+}
+
 export interface ReserveCreditRequestDTO {
   amountCreditsMicro: string;
   idempotencyKey: string;
@@ -509,12 +689,22 @@ export interface ReleaseCreditRequestDTO {
   reservationId: string;
 }
 
+export interface ConsumeCreditRequestDTO extends ReleaseCreditRequestDTO {
+  actualCreditsMicro?: string;
+}
+
+export interface ExtendCreditRequestDTO extends ReleaseCreditRequestDTO {
+  ttlMs?: number;
+}
+
 export interface ReserveCreditResponseDTO {
   configured: boolean;
   canProceed: boolean;
   reservationId: string | null;
   blockedBy: string | null;
   boundWindow: CreditCapWindowENUM | null;
+  softCapExceeded?: boolean;
+  warnings?: CreditCapWarningDTO[];
   billingMode: BillingModeENUM;
   allotmentCredits: string;
   grantedCredits: string;
@@ -533,6 +723,7 @@ export interface ReleaseCreditResponseDTO {
 export interface ConsumeCreditResponseDTO {
   consumed: boolean;
   status: string;
+  releasedDeltaMicro?: string;
 }
 
 export interface ExtendCreditResponseDTO {
@@ -613,4 +804,383 @@ export interface ListBillingExportsParams extends CursorPageParams {
 
 export interface SignedDownloadUrlDTO {
   url: string;
+}
+
+// --- Phase 2: Generalized Meters, Usage Submissions, Fees & Tiered Rating ---
+
+export interface MeterDTO {
+  id: string;
+  slug: string;
+  displayName: string;
+  unit: string;
+  aggregation: MeterAggregationENUM;
+  description: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateMeterDTO {
+  slug: string;
+  displayName: string;
+  unit: string;
+  aggregation: MeterAggregationENUM;
+  description?: string;
+}
+
+export interface UpdateMeterDTO {
+  displayName?: string;
+  unit?: string;
+  description?: string | null;
+  isActive?: boolean;
+}
+
+export interface PricingTierDTO {
+  upToUnitsMicro: string | null;
+  unitPriceMicroCents: string;
+  flatFeeCents?: string;
+}
+
+export interface MeterRateCardDTO {
+  id: string;
+  meterId: string;
+  orgId: string | null;
+  version: string;
+  status: MeterRateCardStatusENUM;
+  pricingModel: PricingModelENUM;
+  currency: string;
+  unitPriceMicroCents: string;
+  packageSizeMicro: string | null;
+  tiers: PricingTierDTO[] | null;
+  effectiveFrom: string;
+  publishedAt: string | null;
+  createdAt: string;
+}
+
+export interface CreateMeterRateCardDTO {
+  orgId?: string | null;
+  version: string;
+  pricingModel: PricingModelENUM;
+  currency?: string;
+  unitPriceMicroCents?: string;
+  packageSizeMicro?: string | null;
+  tiers?: PricingTierDTO[] | null;
+  effectiveFrom?: string;
+}
+
+export interface SimulateMeterRateRequestDTO {
+  quantity: string;
+}
+
+export interface SimulateMeterRateResponseDTO {
+  rateCardId: string;
+  pricingModel: PricingModelENUM;
+  quantityMicro: string;
+  quantityDecimal: string;
+  totalMicroCents: string;
+  totalCents: string;
+  totalUsd: string;
+  creditsMicro: string;
+}
+
+export interface PostMeterEventDTO {
+  meterSlug: string;
+  occurredAt: string;
+  quantity: string;
+  subjectId?: string;
+  source?: MeterEventSourceENUM;
+  description?: string;
+  actorId?: string;
+  dimensions?: Record<string, unknown>;
+  idempotencyKey?: string;
+}
+
+export interface VoidMeterEventDTO {
+  reason: string;
+}
+
+export interface PostAdminMeterEventDTO extends PostMeterEventDTO {
+  orgId: string;
+  billable?: boolean;
+  waivedReason?: string;
+}
+
+export interface PostMeterEventBatchDTO {
+  events: PostMeterEventDTO[];
+}
+
+export interface PostAdminMeterEventBatchDTO {
+  events: PostAdminMeterEventDTO[];
+}
+
+export interface MeterEventRowDTO {
+  id: string;
+  orgId: string;
+  meterId: string;
+  meterSlug: string;
+  occurredAt: string;
+  quantityMicro: string;
+  quantityDecimal: string;
+  subjectId: string | null;
+  source: MeterEventSourceENUM;
+  description: string | null;
+  actorId: string | null;
+  dimensions: Record<string, unknown> | null;
+  ratedCostMicroCents: string | null;
+  ratedCreditsMicro: string | null;
+  billable: boolean;
+  waivedReason: string | null;
+  idempotencyKey: string | null;
+  createdAt: string;
+}
+
+export interface MeterEventResponseDTO {
+  id: string;
+  replayed: boolean;
+  meterSlug: string;
+  quantityMicro: string;
+  quantityDecimal: string;
+  ratedCostMicroCents: string | null;
+  ratedCreditsMicro: string | null;
+}
+
+export type BatchMeterEventItemResultDTO =
+  | { index: number; ok: true; data: MeterEventResponseDTO }
+  | { index: number; ok: false; status: number; code: string; message: string };
+
+export interface BatchMeterEventResponseDTO {
+  succeededCount: number;
+  failedCount: number;
+  results: BatchMeterEventItemResultDTO[];
+}
+
+export interface ListMeterEventsParams extends CursorPageParams {
+  meterSlug?: string;
+  from?: string;
+  to?: string;
+}
+
+export interface OrgFeeScheduleDTO {
+  id: string;
+  orgId: string;
+  kind: ChargeKindENUM;
+  cadence: ChargeCadenceENUM;
+  sku: string;
+  name: string;
+  amountCents: string;
+  currency: string;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateOrgFeeScheduleDTO {
+  kind: ChargeKindENUM;
+  cadence: ChargeCadenceENUM;
+  sku: string;
+  name: string;
+  amountCents: string;
+  currency?: string;
+  effectiveFrom: string;
+  effectiveTo?: string | null;
+}
+
+export interface UpdateOrgFeeScheduleDTO {
+  name?: string;
+  amountCents?: string;
+  effectiveTo?: string | null;
+  isActive?: boolean;
+}
+
+export interface RatedLineItemDTO {
+  kind: 'LLM' | 'METER' | 'BASE_FEE' | 'FLAT_FEE';
+  sku: string;
+  name: string;
+  unit: string;
+  quantityMicro: string;
+  quantityDecimal: string;
+  unitPriceMicroCents: string;
+  totalCents: string;
+  totalUsd: string;
+  creditsMicro: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface OrgPeriodRatingSummaryDTO {
+  orgId: string;
+  orgName: string;
+  currency: string;
+  from: string;
+  to: string;
+  totalCents: string;
+  totalUsd: string;
+  totalCreditsMicro: string;
+  lines: RatedLineItemDTO[];
+}
+
+// --- Phase 3: Meter & Dimension Soft/Hard Caps ---
+
+export interface OrgMeterCapDTO {
+  id: string;
+  orgId: string;
+  meterSlug: string;
+  window: MeterCapWindowENUM;
+  dimensionKey: string | null;
+  dimensionValue: string | null;
+  softCapMicro: string | null;
+  hardCapMicro: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateOrgMeterCapDTO {
+  meterSlug: string;
+  window: MeterCapWindowENUM;
+  dimensionKey?: string | null;
+  dimensionValue?: string | null;
+  softCap?: string | null;
+  hardCap?: string | null;
+}
+
+export interface UpdateOrgMeterCapDTO {
+  softCap?: string | null;
+  hardCap?: string | null;
+  isActive?: boolean;
+}
+
+export interface MeterCapCheckRequestDTO {
+  additionalQuantity?: string;
+  dimensions?: Record<string, unknown>;
+}
+
+export interface MeterCapCheckResponseDTO {
+  canProceed: boolean;
+  softCapExceeded: boolean;
+  hardCapExceeded: boolean;
+  usedMicro: string;
+  softCapMicro: string | null;
+  hardCapMicro: string | null;
+  window: MeterCapWindowENUM | null;
+}
+
+// --- Phase 4: Pluggable Billing Submission Targets ---
+
+export interface CsvColumnMappingDTO {
+  header: string;
+  source: string;
+  transform?: MappingTransformENUM;
+}
+
+export interface CsvTargetConfigDTO {
+  type: 'CSV_TEMPLATE';
+  delimiter?: string;
+  includeHeader?: boolean;
+  columns: CsvColumnMappingDTO[];
+}
+
+export interface FieldMappingDTO {
+  source: string;
+  target: string;
+  transform?: MappingTransformENUM;
+}
+
+export interface HttpMappedTargetConfigDTO {
+  type: 'HTTP_MAPPED';
+  url: string;
+  method?: 'POST' | 'PUT';
+  authType?: 'NONE' | 'BEARER' | 'API_KEY_HEADER' | 'HMAC' | 'BASIC';
+  authHeaderName?: string;
+  authSecret?: string;
+  authSecretConfigured?: boolean;
+  headers?: Record<string, string>;
+  lineItemsKey?: string;
+  headerMappings: FieldMappingDTO[];
+  lineItemMappings: FieldMappingDTO[];
+}
+
+export interface StripeTargetConfigDTO {
+  type: 'STRIPE';
+  mode: 'METER_EVENTS' | 'INVOICE_ITEMS' | 'BOTH';
+  apiKey?: string;
+  apiKeyConfigured?: boolean;
+  stripeCustomerId: string;
+  meterEventMap?: Record<string, string>;
+  valueScale?: number;
+}
+
+export type BillingTargetConfigDTO = CsvTargetConfigDTO | HttpMappedTargetConfigDTO | StripeTargetConfigDTO;
+
+export interface BillingTargetDTO {
+  id: string;
+  orgId: string | null;
+  name: string;
+  type: BillingTargetTypeENUM;
+  cadence: BillingTargetCadenceENUM;
+  isActive: boolean;
+  config: BillingTargetConfigDTO;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateBillingTargetDTO {
+  orgId?: string | null;
+  name: string;
+  type: BillingTargetTypeENUM;
+  cadence?: BillingTargetCadenceENUM;
+  isActive?: boolean;
+  config: BillingTargetConfigDTO;
+}
+
+export interface UpdateBillingTargetDTO {
+  name?: string;
+  cadence?: BillingTargetCadenceENUM;
+  isActive?: boolean;
+  config?: BillingTargetConfigDTO;
+}
+
+export interface BillingSubmissionDTO {
+  id: string;
+  targetId: string;
+  orgId: string;
+  periodStart: string;
+  periodEnd: string;
+  status: BillingSubmissionStatusENUM;
+  attempts: number;
+  externalRef: string | null;
+  totalCents: string;
+  lineCount: number;
+  outputPreview: string | null;
+  lastError: string | null;
+  submittedAt: string | null;
+  createdAt: string;
+}
+
+export interface TriggerBillingSubmissionDTO {
+  orgId: string;
+  from: string;
+  to: string;
+}
+
+export interface PreviewBillingTargetDTO {
+  orgId: string;
+  from: string;
+  to: string;
+}
+
+export interface PreviewBillingTargetResponseDTO {
+  targetId: string;
+  type: BillingTargetTypeENUM;
+  contentType: string;
+  output: string;
+  lineCount: number;
+  totalCents: string;
+}
+
+export interface ListBillingSubmissionsParams extends CursorPageParams {
+  targetId?: string;
+  orgId?: string;
+  status?: BillingSubmissionStatusENUM;
 }

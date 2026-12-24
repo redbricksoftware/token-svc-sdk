@@ -1,7 +1,14 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import {
   BillingModeENUM,
+  BillingTargetTypeENUM,
+  ChargeCadenceENUM,
+  ChargeKindENUM,
   CreditBillingPeriodENUM,
+  CreditRateCardStatusENUM,
+  MeterAggregationENUM,
+  MeterCapWindowENUM,
+  PricingModelENUM,
   TokenApiKeyScopeENUM,
   TokenBillingExportStatusENUM,
   TokenSvcApiError,
@@ -69,6 +76,25 @@ describe('TokenSvcClient', () => {
     await dualClient.orgs.get('org-1');
     const orgHeaders = mockFetch.mock.calls[2][1]?.headers as Record<string, string>;
     expect(orgHeaders['X-Admin-Key']).toBe('tok_admin_abc123');
+
+    await dualClient.budget.getBalance('org-1');
+    const balanceHeaders = mockFetch.mock.calls[3][1]?.headers as Record<string, string>;
+    expect(balanceHeaders['Authorization']).toBe('Bearer tok_live_orgkey123');
+    expect(balanceHeaders['X-Admin-Key']).toBeUndefined();
+
+    await dualClient.budget.estimate('org-1', {
+      llm: 'anthropic',
+      model: 'claude-sonnet-5-6',
+      estimate: { inputTokens: '10', outputTokens: '5' },
+    });
+    const estimateHeaders = mockFetch.mock.calls[4][1]?.headers as Record<string, string>;
+    expect(estimateHeaders['Authorization']).toBe('Bearer tok_live_orgkey123');
+    expect(estimateHeaders['X-Admin-Key']).toBeUndefined();
+
+    await dualClient.credit.listPublicRateCards();
+    const rateCardHeaders = mockFetch.mock.calls[5][1]?.headers as Record<string, string>;
+    expect(rateCardHeaders['Authorization']).toBe('Bearer tok_live_orgkey123');
+    expect(rateCardHeaders['X-Admin-Key']).toBeUndefined();
   });
 
   it('merges dynamic getHeaders()', async () => {
@@ -162,13 +188,210 @@ describe('TokenSvcClient', () => {
     await client.exports.list({ orgId: 'org-1', status: TokenBillingExportStatusENUM.DELIVERED });
     await client.exports.trigger('org-1', { period: '2026-05' });
     await client.exports.createSignedDownloadUrl('org-1', 'exp-1');
+    await client.usage.recordBatch({ events: [] });
+    await client.usage.recordAdminBatch({ events: [] });
+    await client.budget.setMetering('org-1', { metered: false, reason: 'trial override' });
+    await client.budget.listGrants('org-1', { limit: 20, cursor: 'g1' });
+    await client.credit.getPeg();
+    await client.credit.setPeg({ creditValueMicroCents: '990000', effectiveFrom: '2026-06-01T00:00:00.000Z' });
+    await client.credit.listRateCards({ status: CreditRateCardStatusENUM.PUBLISHED, llmSlug: 'anthropic' });
+    await client.credit.getRateCard('rc-1');
+    await client.credit.createRateCard({
+      slug: 'default-claude',
+      version: '1.0',
+      llmSlug: 'anthropic',
+      modelSlug: 'claude',
+      inPerCredit: 3000,
+      outPerCredit: 600,
+      cacheReadPerCredit: 30000,
+      cacheWritePerCredit: 2400,
+    });
+    await client.credit.updateRateCard('rc-1', { expectedRevision: 1, inPerCredit: 2500 });
+    await expect(client.credit.deleteRateCard('rc-1')).resolves.toBeUndefined();
+    await client.credit.publishRateCard('rc-1', { expectedRevision: 2 });
+    await client.credit.retireRateCard('rc-1');
+    await client.credit.getRateCardMarginReadout('rc-1');
+    await client.credit.listPublicRateCards();
+    await client.credit.getReconciliation({ orgId: 'org-1', from: '2026-06-01', to: '2026-06-30', groupBy: 'model' });
 
     expect(TokenApiKeyScopeENUM.ORG).toBe('ORG');
-    expect(calls.find((c) => c.method === 'PATCH')?.url).toBe(
+    expect(calls.find((c) => c.method === 'PATCH' && c.url.includes('/organizations/'))?.url).toBe(
       'http://token-svc:3001/v1/admin/organizations/org%2F1',
     );
     expect(calls.some((c) => c.url.endsWith('/v1/admin/organizations/org-1/exports/exp-1/signed-url'))).toBe(true);
+    expect(calls.some((c) => c.url.endsWith('/v1/admin/credit/rate-cards/rc-1/margin-readout'))).toBe(true);
+    expect(calls.some((c) => c.url.includes('/v1/admin/credit/reconciliation?orgId=org-1&from=2026-06-01&to=2026-06-30&groupBy=model'))).toBe(true);
+    expect(calls.length).toBe(50);
+  });
+
+  it('covers Phase 2-4 meters, fees, caps, and billingTargets namespaces', async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    const mockFetch = jest.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push({ url, method });
+      if (method === 'DELETE') return new Response(null, { status: 204 });
+      return jsonResponse({ ok: true });
+    });
+    const client = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      adminKey: 'tok_admin_test',
+      apiKey: 'tok_live_org',
+      fetch: mockFetch,
+    });
+
+    await client.meters.list();
+    await client.meters.create({
+      slug: 'seats',
+      displayName: 'Active Seats',
+      unit: 'seat',
+      aggregation: MeterAggregationENUM.UNIQUE_COUNT,
+    });
+    await client.meters.update('m1', { displayName: 'Seats' });
+    await client.meters.listRateCards('m1');
+    await client.meters.createRateCard('m1', {
+      version: '1.0',
+      pricingModel: PricingModelENUM.GRADUATED,
+      tiers: [{ upToUnitsMicro: null, unitPriceMicroCents: '1000' }],
+    });
+    await client.meters.publishRateCard('rc1');
+    await client.meters.retireRateCard('rc1');
+    await client.meters.simulateRateCard('rc1', { quantity: '2.5' });
+    await client.meters.record({ meterSlug: 'seats', occurredAt: '2026-06-01T00:00:00Z', quantity: '1', subjectId: 'u1' });
+    await client.meters.recordBatch({ events: [] });
+    await client.meters.recordAdmin({ orgId: 'o1', meterSlug: 'hours', occurredAt: '2026-06-01T00:00:00Z', quantity: '1.5' });
+    await client.meters.recordAdminBatch({ events: [] });
+    await client.meters.listOrgEvents('o1', { meterSlug: 'hours', limit: 10 });
+    await client.meters.voidEvent('o1', 'ev1', { reason: 'duplicate' });
+    await client.meters.getOrgRatingSummary('o1', { from: '2026-06-01', to: '2026-07-01' });
+
+    await client.fees.list('o1');
+    await client.fees.create('o1', {
+      kind: ChargeKindENUM.BASE_FEE,
+      cadence: ChargeCadenceENUM.MONTHLY,
+      sku: 'platform-base',
+      name: 'Platform Base Fee',
+      amountCents: '50000',
+      effectiveFrom: '2026-06-01T00:00:00Z',
+    });
+    await client.fees.update('o1', 'f1', { amountCents: '60000' });
+    await expect(client.fees.delete('o1', 'f1')).resolves.toBeUndefined();
+
+    await client.caps.list('o1');
+    await client.caps.create('o1', { meterSlug: 'seats', window: MeterCapWindowENUM.MONTH, hardCap: '100' });
+    await client.caps.update('o1', 'c1', { softCap: '80' });
+    await expect(client.caps.delete('o1', 'c1')).resolves.toBeUndefined();
+    await client.caps.check('o1', 'seats', { additionalQuantity: '1' });
+    await client.caps.checkOrg('seats', { additionalQuantity: '1' });
+
+    await client.billingTargets.list({ orgId: 'o1' });
+    await client.billingTargets.get('t1');
+    await client.billingTargets.create({
+      name: 'Stripe Sync',
+      type: BillingTargetTypeENUM.STRIPE,
+      config: { type: 'STRIPE', mode: 'BOTH', stripeCustomerId: 'cus_123' },
+    });
+    await client.billingTargets.update('t1', { isActive: false });
+    await expect(client.billingTargets.delete('t1')).resolves.toBeUndefined();
+    await client.billingTargets.preview('t1', { orgId: 'o1', from: '2026-06-01', to: '2026-07-01' });
+    await client.billingTargets.submit('t1', { orgId: 'o1', from: '2026-06-01', to: '2026-07-01' });
+    await client.billingTargets.listSubmissions({ targetId: 't1', orgId: 'o1' });
+    await client.billingTargets.replaySubmission('s1');
+
     expect(calls.length).toBe(34);
+    // record / recordBatch / checkOrg use Bearer tok_live_org
+    const recHeaders = mockFetch.mock.calls[8][1]?.headers as Record<string, string>;
+    expect(recHeaders['Authorization']).toBe('Bearer tok_live_org');
+    const checkOrgCall = mockFetch.mock.calls.find(([url]) => String(url).endsWith('/v1/meters/seats/check'));
+    expect((checkOrgCall?.[1]?.headers as Record<string, string>)['Authorization']).toBe('Bearer tok_live_org');
+  });
+
+  it('downloads submission CSV as text and handles empty 200 body, abort, timeout, network retries, and getHeaders override', async () => {
+    const csvFetch = jest.fn<typeof fetch>().mockResolvedValue(
+      new Response('SKU,Amount\nseats,150.00\n', { status: 200, headers: { 'Content-Type': 'text/csv' } }),
+    );
+    const csvClient = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      adminKey: 'tok_admin_test',
+      getHeaders: () => ({ 'X-Custom': 'override' }),
+      fetch: csvFetch,
+    });
+    await expect(csvClient.billingTargets.downloadSubmissionCsv('sub-1')).resolves.toBe('SKU,Amount\nseats,150.00\n');
+    const sentHeaders = csvFetch.mock.calls[0][1]?.headers as Record<string, string>;
+    expect(sentHeaders['Accept']).toBe('text/csv');
+    expect(sentHeaders['X-Custom']).toBe('override');
+
+    const emptyFetch = jest.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 200 }));
+    const emptyClient = createTokenSvcClient({ baseUrl: 'http://token-svc:3001', fetch: emptyFetch });
+    await expect(emptyClient.health.healthz()).resolves.toBeUndefined();
+
+    const abortCtrl = new AbortController();
+    abortCtrl.abort(new Error('cancelled'));
+    const abortFetch = jest.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      if (init?.signal?.aborted) throw init.signal.reason;
+      return jsonResponse({ status: 'ok' });
+    });
+    const abortClient = createTokenSvcClient({ baseUrl: 'http://token-svc:3001', fetch: abortFetch });
+    await expect(abortClient.health.healthz({ signal: abortCtrl.signal })).rejects.toThrow('cancelled');
+
+    const netRetryFetch = jest
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError('network down'))
+      .mockResolvedValueOnce(jsonResponse({ status: 'ok' }));
+    const netRetryClient = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      maxRetries: 1,
+      retryBaseDelayMs: 1,
+      fetch: netRetryFetch,
+    });
+    await expect(netRetryClient.health.readyz()).resolves.toEqual({ status: 'ok' });
+    expect(netRetryFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries safe/idempotent requests on 429/503 honoring Retry-After and does not retry non-idempotent POSTs', async () => {
+    const retryFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('slow down', { status: 429, headers: { 'Retry-After': '0' } }))
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
+      .mockResolvedValueOnce(jsonResponse({ status: 'ok' }));
+
+    const retryClient = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      adminKey: 'tok_admin_test',
+      maxRetries: 2,
+      retryBaseDelayMs: 1,
+      fetch: retryFetch,
+    });
+    await expect(retryClient.health.readyz()).resolves.toEqual({ status: 'ok' });
+    expect(retryFetch).toHaveBeenCalledTimes(3);
+
+    const postNoIdemFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('unavailable', { status: 503 }));
+    const postClient = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      adminKey: 'tok_admin_test',
+      maxRetries: 2,
+      retryBaseDelayMs: 1,
+      fetch: postNoIdemFetch,
+    });
+    await expect(postClient.orgs.create({ name: 'Acme' })).rejects.toBeInstanceOf(TokenSvcApiError);
+    expect(postNoIdemFetch).toHaveBeenCalledTimes(1);
+
+    const postIdemFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'org-1' }));
+    const postIdemClient = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      adminKey: 'tok_admin_test',
+      maxRetries: 2,
+      retryBaseDelayMs: 1,
+      fetch: postIdemFetch,
+    });
+    await expect(postIdemClient.orgs.create({ name: 'Acme' }, { idempotencyKey: 'idem-hdr-1' })).resolves.toEqual({ id: 'org-1' });
+    expect(postIdemFetch).toHaveBeenCalledTimes(2);
+    expect((postIdemFetch.mock.calls[0][1]?.headers as Record<string, string>)['Idempotency-Key']).toBe('idem-hdr-1');
   });
 
   it('throws TokenSvcApiError on non-2xx responses', async () => {

@@ -1,4 +1,14 @@
-import type { ApiKeyRowDTO, BillingExportRunRowDTO, ConsumeCreditResponseDTO, CreateAdminApiKeyDTO, CreateCreditGrantDTO, CreateLlmDTO, CreateModelDTO, CreateOrgApiKeyDTO, CreateOrgDTO, CreditEstimateDTO, CreditEstimateRequestDTO, CreditGrantRowDTO, CreditPolicyDTO, CreditVerdictDTO, CrossOrgCostSummaryDTO, CrossOrgCostSummaryParams, CursorPageParams, DailyUsageRollupResponseDTO, ExtendCreditResponseDTO, HealthStatusDTO, ListBillingExportsParams, ListModelCapabilitiesParams, ListPublicModelsParams, ListUsageParams, LlmRowDTO, ModelCapabilityDTO, ModelPriceHistoryDTO, ModelPriceRowDTO, OrgApiKeyIssuedDTO, OrgRowDTO, OrgWebhooksDTO, PageResultDTO, PostAdminUsageDTO, PostUsageDTO, PublicLlmDTO, PublicModelDTO, ReleaseCreditRequestDTO, ReleaseCreditResponseDTO, ReserveCreditRequestDTO, ReserveCreditResponseDTO, SetModelPriceDTO, SignedDownloadUrlDTO, TriggerBillingExportDTO, UpdateCreditPolicyDTO, UpdateOrgDTO, UpdateOrgWebhooksDTO, UsageBreakdownParams, UsageBreakdownResponseDTO, UsageEventResponseDTO, UsageEventRowDTO, UsageRollupsParams } from '../types/dtos.js';
+import type { ApiKeyRowDTO, BatchMeterEventResponseDTO, BatchUsageResponseDTO, BillingExportRunRowDTO, BillingSubmissionDTO, BillingTargetDTO, ConsumeCreditRequestDTO, ConsumeCreditResponseDTO, CreateAdminApiKeyDTO, CreateBillingTargetDTO, CreateCreditGrantDTO, CreateCreditRateCardDTO, CreateLlmDTO, CreateMeterDTO, CreateMeterRateCardDTO, CreateModelDTO, CreateOrgApiKeyDTO, CreateOrgDTO, CreateOrgFeeScheduleDTO, CreateOrgMeterCapDTO, CreditEstimateDTO, CreditEstimateRequestDTO, CreditGrantRowDTO, CreditMeteringResponseDTO, CreditPegDTO, CreditPolicyDTO, CreditRateCardDTO, CreditRateCardMarginReadoutDTO, CreditReconciliationParams, CreditReconciliationResponseDTO, CreditVerdictDTO, CrossOrgCostSummaryDTO, CrossOrgCostSummaryParams, CursorPageParams, DailyUsageRollupResponseDTO, ExtendCreditRequestDTO, ExtendCreditResponseDTO, HealthStatusDTO, ListBillingExportsParams, ListBillingSubmissionsParams, ListCreditGrantsParams, ListCreditRateCardsParams, ListMeterEventsParams, ListModelCapabilitiesParams, ListPublicModelsParams, ListUsageParams, LlmRowDTO, MeterCapCheckRequestDTO, MeterCapCheckResponseDTO, MeterDTO, MeterEventResponseDTO, MeterEventRowDTO, MeterRateCardDTO, ModelCapabilityDTO, ModelPriceHistoryDTO, ModelPriceRowDTO, OrgApiKeyIssuedDTO, OrgFeeScheduleDTO, OrgMeterCapDTO, OrgPeriodRatingSummaryDTO, OrgRowDTO, OrgWebhooksDTO, PageResultDTO, PostAdminMeterEventBatchDTO, PostAdminMeterEventDTO, PostAdminUsageBatchDTO, PostAdminUsageDTO, PostMeterEventBatchDTO, PostMeterEventDTO, PostUsageBatchDTO, PostUsageDTO, PreviewBillingTargetDTO, PreviewBillingTargetResponseDTO, PublicLlmDTO, PublicModelDTO, PublishCreditRateCardDTO, ReleaseCreditRequestDTO, ReleaseCreditResponseDTO, ReserveCreditRequestDTO, ReserveCreditResponseDTO, SetCreditMeteringDTO, SetCreditPegDTO, SetModelPriceDTO, SignedDownloadUrlDTO, SimulateMeterRateRequestDTO, SimulateMeterRateResponseDTO, TriggerBillingExportDTO, TriggerBillingSubmissionDTO, UpdateBillingTargetDTO, UpdateCreditPolicyDTO, UpdateCreditRateCardDTO, UpdateMeterDTO, UpdateOrgDTO, UpdateOrgFeeScheduleDTO, UpdateOrgMeterCapDTO, UpdateOrgWebhooksDTO, UsageBreakdownParams, UsageBreakdownResponseDTO, UsageEventResponseDTO, UsageEventRowDTO, UsageRollupsParams, VoidMeterEventDTO } from '../types/dtos.js';
+export interface TokenSvcRequestOptions {
+    /** Optional caller abort signal combined with the request timeout. */
+    signal?: AbortSignal;
+    /** Per-request timeout override in ms. */
+    timeoutMs?: number;
+    /** Optional Idempotency-Key header value; also marks non-GET calls safe to retry. */
+    idempotencyKey?: string;
+    /** Extra headers merged on top of client/auth headers for this call. */
+    headers?: Record<string, string>;
+}
 export interface TokenSvcClientOptions {
     /** Base URL of token-svc (server-side) or your authenticated proxy. */
     baseUrl: string;
@@ -13,6 +23,10 @@ export interface TokenSvcClientOptions {
     getHeaders?: () => Record<string, string> | Promise<Record<string, string>>;
     /** Per-request timeout in ms (default 15_000). */
     timeoutMs?: number;
+    /** Opt-in retry attempts for transient failures on safe/idempotent requests (default 0). */
+    maxRetries?: number;
+    /** Base delay in ms for exponential backoff with jitter when retrying (default 250). */
+    retryBaseDelayMs?: number;
     /** Optional fetch implementation override (useful for tests/custom agents). */
     fetch?: typeof globalThis.fetch;
 }
@@ -22,64 +36,130 @@ export declare class TokenSvcClient {
     private readonly adminKey?;
     private readonly getHeaders?;
     private readonly timeoutMs;
+    private readonly maxRetries;
+    private readonly retryBaseDelayMs;
     private readonly fetchImpl;
     readonly health: {
-        healthz: () => Promise<HealthStatusDTO>;
-        readyz: () => Promise<HealthStatusDTO>;
+        healthz: (opts?: TokenSvcRequestOptions) => Promise<HealthStatusDTO>;
+        readyz: (opts?: TokenSvcRequestOptions) => Promise<HealthStatusDTO>;
     };
     readonly orgs: {
-        list: (params?: CursorPageParams) => Promise<PageResultDTO<OrgRowDTO>>;
-        get: (id: string) => Promise<OrgRowDTO>;
-        create: (dto: CreateOrgDTO) => Promise<OrgRowDTO>;
-        update: (id: string, dto: UpdateOrgDTO) => Promise<OrgRowDTO>;
-        getWebhooks: (orgId: string) => Promise<OrgWebhooksDTO>;
-        updateWebhooks: (orgId: string, dto: UpdateOrgWebhooksDTO) => Promise<OrgWebhooksDTO>;
-        listUsage: (orgId: string, params?: ListUsageParams) => Promise<PageResultDTO<UsageEventRowDTO>>;
+        list: (params?: CursorPageParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<OrgRowDTO>>;
+        get: (id: string, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
+        create: (dto: CreateOrgDTO, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
+        update: (id: string, dto: UpdateOrgDTO, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
+        getWebhooks: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<OrgWebhooksDTO>;
+        updateWebhooks: (orgId: string, dto: UpdateOrgWebhooksDTO, opts?: TokenSvcRequestOptions) => Promise<OrgWebhooksDTO>;
+        listUsage: (orgId: string, params?: ListUsageParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<UsageEventRowDTO>>;
     };
     readonly apiKeys: {
-        listOrgKeys: (orgId: string) => Promise<PageResultDTO<ApiKeyRowDTO>>;
-        createOrgKey: (orgId: string, dto: CreateOrgApiKeyDTO) => Promise<OrgApiKeyIssuedDTO>;
-        revokeOrgKey: (orgId: string, keyId: string) => Promise<void>;
-        listAdminKeys: () => Promise<PageResultDTO<ApiKeyRowDTO>>;
-        createAdminKey: (dto: CreateAdminApiKeyDTO) => Promise<OrgApiKeyIssuedDTO>;
-        revokeAdminKey: (keyId: string) => Promise<void>;
+        listOrgKeys: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<ApiKeyRowDTO>>;
+        createOrgKey: (orgId: string, dto: CreateOrgApiKeyDTO, opts?: TokenSvcRequestOptions) => Promise<OrgApiKeyIssuedDTO>;
+        revokeOrgKey: (orgId: string, keyId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+        listAdminKeys: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<ApiKeyRowDTO>>;
+        createAdminKey: (dto: CreateAdminApiKeyDTO, opts?: TokenSvcRequestOptions) => Promise<OrgApiKeyIssuedDTO>;
+        revokeAdminKey: (keyId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
     };
     readonly catalog: {
-        listLlms: () => Promise<PageResultDTO<PublicLlmDTO>>;
-        listModels: (params?: ListPublicModelsParams) => Promise<PageResultDTO<PublicModelDTO>>;
-        listCapabilities: (params?: ListModelCapabilitiesParams) => Promise<ModelCapabilityDTO[]>;
-        createLlm: (dto: CreateLlmDTO) => Promise<LlmRowDTO>;
-        createModel: (dto: CreateModelDTO) => Promise<PublicModelDTO>;
-        listModelPrices: (modelId: string) => Promise<ModelPriceHistoryDTO>;
-        setModelPrice: (modelId: string, dto: SetModelPriceDTO) => Promise<ModelPriceRowDTO>;
+        listLlms: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<PublicLlmDTO>>;
+        listModels: (params?: ListPublicModelsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<PublicModelDTO>>;
+        listCapabilities: (params?: ListModelCapabilitiesParams, opts?: TokenSvcRequestOptions) => Promise<ModelCapabilityDTO[]>;
+        createLlm: (dto: CreateLlmDTO, opts?: TokenSvcRequestOptions) => Promise<LlmRowDTO>;
+        createModel: (dto: CreateModelDTO, opts?: TokenSvcRequestOptions) => Promise<PublicModelDTO>;
+        listModelPrices: (modelId: string, opts?: TokenSvcRequestOptions) => Promise<ModelPriceHistoryDTO>;
+        setModelPrice: (modelId: string, dto: SetModelPriceDTO, opts?: TokenSvcRequestOptions) => Promise<ModelPriceRowDTO>;
     };
     readonly usage: {
-        record: (dto: PostUsageDTO) => Promise<UsageEventResponseDTO>;
-        recordAdmin: (dto: PostAdminUsageDTO) => Promise<UsageEventResponseDTO>;
-        getRollups: (orgId: string, params: UsageRollupsParams) => Promise<DailyUsageRollupResponseDTO>;
-        getBreakdown: (orgId: string, params: UsageBreakdownParams) => Promise<UsageBreakdownResponseDTO>;
-        getCrossOrgCostSummary: (params?: CrossOrgCostSummaryParams) => Promise<CrossOrgCostSummaryDTO>;
+        record: (dto: PostUsageDTO, opts?: TokenSvcRequestOptions) => Promise<UsageEventResponseDTO>;
+        recordBatch: (dto: PostUsageBatchDTO, opts?: TokenSvcRequestOptions) => Promise<BatchUsageResponseDTO>;
+        recordAdmin: (dto: PostAdminUsageDTO, opts?: TokenSvcRequestOptions) => Promise<UsageEventResponseDTO>;
+        recordAdminBatch: (dto: PostAdminUsageBatchDTO, opts?: TokenSvcRequestOptions) => Promise<BatchUsageResponseDTO>;
+        getRollups: (orgId: string, params: UsageRollupsParams, opts?: TokenSvcRequestOptions) => Promise<DailyUsageRollupResponseDTO>;
+        getBreakdown: (orgId: string, params: UsageBreakdownParams, opts?: TokenSvcRequestOptions) => Promise<UsageBreakdownResponseDTO>;
+        getCrossOrgCostSummary: (params?: CrossOrgCostSummaryParams, opts?: TokenSvcRequestOptions) => Promise<CrossOrgCostSummaryDTO>;
     };
     readonly budget: {
-        check: (orgId: string) => Promise<CreditVerdictDTO>;
-        getBalance: (orgId: string) => Promise<CreditVerdictDTO>;
-        estimate: (orgId: string, dto: CreditEstimateRequestDTO) => Promise<CreditEstimateDTO>;
-        getPolicy: (orgId: string) => Promise<CreditPolicyDTO>;
-        updatePolicy: (orgId: string, dto: UpdateCreditPolicyDTO) => Promise<CreditPolicyDTO>;
-        grant: (orgId: string, dto: CreateCreditGrantDTO) => Promise<CreditGrantRowDTO>;
-        reserve: (orgId: string, dto: ReserveCreditRequestDTO) => Promise<ReserveCreditResponseDTO>;
-        release: (orgId: string, dto: ReleaseCreditRequestDTO) => Promise<ReleaseCreditResponseDTO>;
-        consume: (orgId: string, dto: ReleaseCreditRequestDTO) => Promise<ConsumeCreditResponseDTO>;
-        extend: (orgId: string, dto: ReleaseCreditRequestDTO) => Promise<ExtendCreditResponseDTO>;
+        check: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<CreditVerdictDTO>;
+        getBalance: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<CreditVerdictDTO>;
+        estimate: (orgId: string, dto: CreditEstimateRequestDTO, opts?: TokenSvcRequestOptions) => Promise<CreditEstimateDTO>;
+        getPolicy: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<CreditPolicyDTO>;
+        updatePolicy: (orgId: string, dto: UpdateCreditPolicyDTO, opts?: TokenSvcRequestOptions) => Promise<CreditPolicyDTO>;
+        setMetering: (orgId: string, dto: SetCreditMeteringDTO, opts?: TokenSvcRequestOptions) => Promise<CreditMeteringResponseDTO>;
+        listGrants: (orgId: string, params?: ListCreditGrantsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<CreditGrantRowDTO>>;
+        grant: (orgId: string, dto: CreateCreditGrantDTO, opts?: TokenSvcRequestOptions) => Promise<CreditGrantRowDTO>;
+        reserve: (orgId: string, dto: ReserveCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ReserveCreditResponseDTO>;
+        release: (orgId: string, dto: ReleaseCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ReleaseCreditResponseDTO>;
+        consume: (orgId: string, dto: ConsumeCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ConsumeCreditResponseDTO>;
+        extend: (orgId: string, dto: ExtendCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ExtendCreditResponseDTO>;
+    };
+    readonly meters: {
+        list: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<MeterDTO>>;
+        create: (dto: CreateMeterDTO, opts?: TokenSvcRequestOptions) => Promise<MeterDTO>;
+        update: (id: string, dto: UpdateMeterDTO, opts?: TokenSvcRequestOptions) => Promise<MeterDTO>;
+        listRateCards: (meterId: string, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<MeterRateCardDTO>>;
+        createRateCard: (meterId: string, dto: CreateMeterRateCardDTO, opts?: TokenSvcRequestOptions) => Promise<MeterRateCardDTO>;
+        publishRateCard: (id: string, opts?: TokenSvcRequestOptions) => Promise<MeterRateCardDTO>;
+        retireRateCard: (id: string, opts?: TokenSvcRequestOptions) => Promise<MeterRateCardDTO>;
+        simulateRateCard: (id: string, dto: SimulateMeterRateRequestDTO, opts?: TokenSvcRequestOptions) => Promise<SimulateMeterRateResponseDTO>;
+        record: (dto: PostMeterEventDTO, opts?: TokenSvcRequestOptions) => Promise<MeterEventResponseDTO>;
+        recordBatch: (dto: PostMeterEventBatchDTO, opts?: TokenSvcRequestOptions) => Promise<BatchMeterEventResponseDTO>;
+        recordAdmin: (dto: PostAdminMeterEventDTO, opts?: TokenSvcRequestOptions) => Promise<MeterEventResponseDTO>;
+        recordAdminBatch: (dto: PostAdminMeterEventBatchDTO, opts?: TokenSvcRequestOptions) => Promise<BatchMeterEventResponseDTO>;
+        listOrgEvents: (orgId: string, params?: ListMeterEventsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<MeterEventRowDTO>>;
+        voidEvent: (orgId: string, eventId: string, dto: VoidMeterEventDTO, opts?: TokenSvcRequestOptions) => Promise<MeterEventRowDTO>;
+        getOrgRatingSummary: (orgId: string, params: UsageRollupsParams, opts?: TokenSvcRequestOptions) => Promise<OrgPeriodRatingSummaryDTO>;
+    };
+    readonly fees: {
+        list: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<OrgFeeScheduleDTO>>;
+        create: (orgId: string, dto: CreateOrgFeeScheduleDTO, opts?: TokenSvcRequestOptions) => Promise<OrgFeeScheduleDTO>;
+        update: (orgId: string, feeId: string, dto: UpdateOrgFeeScheduleDTO, opts?: TokenSvcRequestOptions) => Promise<OrgFeeScheduleDTO>;
+        delete: (orgId: string, feeId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+    };
+    readonly caps: {
+        list: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<OrgMeterCapDTO>>;
+        create: (orgId: string, dto: CreateOrgMeterCapDTO, opts?: TokenSvcRequestOptions) => Promise<OrgMeterCapDTO>;
+        update: (orgId: string, capId: string, dto: UpdateOrgMeterCapDTO, opts?: TokenSvcRequestOptions) => Promise<OrgMeterCapDTO>;
+        delete: (orgId: string, capId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+        check: (orgId: string, meterSlug: string, dto?: MeterCapCheckRequestDTO, opts?: TokenSvcRequestOptions) => Promise<MeterCapCheckResponseDTO>;
+        checkOrg: (meterSlug: string, dto?: MeterCapCheckRequestDTO, opts?: TokenSvcRequestOptions) => Promise<MeterCapCheckResponseDTO>;
+    };
+    readonly billingTargets: {
+        list: (params?: {
+            orgId?: string;
+        }, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<BillingTargetDTO>>;
+        get: (id: string, opts?: TokenSvcRequestOptions) => Promise<BillingTargetDTO>;
+        create: (dto: CreateBillingTargetDTO, opts?: TokenSvcRequestOptions) => Promise<BillingTargetDTO>;
+        update: (id: string, dto: UpdateBillingTargetDTO, opts?: TokenSvcRequestOptions) => Promise<BillingTargetDTO>;
+        delete: (id: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+        preview: (id: string, dto: PreviewBillingTargetDTO, opts?: TokenSvcRequestOptions) => Promise<PreviewBillingTargetResponseDTO>;
+        submit: (id: string, dto: TriggerBillingSubmissionDTO, opts?: TokenSvcRequestOptions) => Promise<BillingSubmissionDTO>;
+        listSubmissions: (params?: ListBillingSubmissionsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<BillingSubmissionDTO>>;
+        downloadSubmissionCsv: (submissionId: string, opts?: TokenSvcRequestOptions) => Promise<string>;
+        replaySubmission: (submissionId: string, opts?: TokenSvcRequestOptions) => Promise<BillingSubmissionDTO>;
+    };
+    readonly credit: {
+        getPeg: (opts?: TokenSvcRequestOptions) => Promise<CreditPegDTO>;
+        setPeg: (dto: SetCreditPegDTO, opts?: TokenSvcRequestOptions) => Promise<CreditPegDTO>;
+        listRateCards: (params?: ListCreditRateCardsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<CreditRateCardDTO>>;
+        getRateCard: (id: string, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardDTO>;
+        createRateCard: (dto: CreateCreditRateCardDTO, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardDTO>;
+        updateRateCard: (id: string, dto: UpdateCreditRateCardDTO, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardDTO>;
+        deleteRateCard: (id: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+        publishRateCard: (id: string, dto: PublishCreditRateCardDTO, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardDTO>;
+        retireRateCard: (id: string, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardDTO>;
+        getRateCardMarginReadout: (id: string, opts?: TokenSvcRequestOptions) => Promise<CreditRateCardMarginReadoutDTO>;
+        listPublicRateCards: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<CreditRateCardDTO>>;
+        getReconciliation: (params: CreditReconciliationParams, opts?: TokenSvcRequestOptions) => Promise<CreditReconciliationResponseDTO>;
     };
     readonly exports: {
-        list: (params?: ListBillingExportsParams) => Promise<PageResultDTO<BillingExportRunRowDTO>>;
-        trigger: (orgId: string, dto: TriggerBillingExportDTO) => Promise<BillingExportRunRowDTO>;
-        createSignedDownloadUrl: (orgId: string, exportId: string) => Promise<SignedDownloadUrlDTO>;
+        list: (params?: ListBillingExportsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<BillingExportRunRowDTO>>;
+        trigger: (orgId: string, dto: TriggerBillingExportDTO, opts?: TokenSvcRequestOptions) => Promise<BillingExportRunRowDTO>;
+        createSignedDownloadUrl: (orgId: string, exportId: string, opts?: TokenSvcRequestOptions) => Promise<SignedDownloadUrlDTO>;
     };
     constructor(options: TokenSvcClientOptions);
     private buildHeaders;
     private buildUrl;
+    private requestText;
     private request;
 }
 export declare function createTokenSvcClient(options: TokenSvcClientOptions): TokenSvcClient;

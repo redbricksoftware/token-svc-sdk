@@ -36,7 +36,7 @@ export function validateAndStripProxyPath(
   let stripped = rawPathname;
   if (stripPrefix) {
     const normalizedPrefix = stripPrefix.replace(/\/+$/, '');
-    if (normalizedPrefix && stripped.startsWith(normalizedPrefix)) {
+    if (normalizedPrefix && (stripped === normalizedPrefix || stripped.startsWith(`${normalizedPrefix}/`))) {
       stripped = stripped.slice(normalizedPrefix.length);
     }
   }
