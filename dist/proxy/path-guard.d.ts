@@ -1,0 +1,33 @@
+export type PathGuardResult = {
+    ok: true;
+    path: string;
+} | {
+    ok: false;
+    status: 400 | 403;
+    message: string;
+};
+/**
+ * Strips an optional mount prefix, decodes percent-encoding, normalizes dot
+ * segments and repeated slashes, and blocks internal-only prefixes (default:
+ * `/internal` and `/internal/*`) with 403.
+ */
+export declare function validateAndStripProxyPath(rawPathname: string, stripPrefix?: string, blockedPrefixes?: readonly string[]): PathGuardResult;
+export interface TokenSvcProxyBaseOptions {
+    /** Internal base URL of token-svc, e.g. `http://token-svc:3001`. */
+    baseUrl: string;
+    /**
+     * Server-side API key injected into every upstream request.
+     * Keys starting with `tok_live_` are sent as `Authorization: Bearer <key>`;
+     * all other keys (e.g. `tok_admin_*`) are sent as `X-Admin-Key: <key>`.
+     */
+    apiKey: string;
+    /** Mount prefix to strip from inbound request paths, e.g. `/admin/token-svc`. */
+    stripPrefix?: string;
+    /** Additional normalized path prefixes to block with 403 (default: `['/internal']`). */
+    blockedPrefixes?: readonly string[];
+    /** Timeout (ms) for upstream requests (default 15_000). */
+    timeoutMs?: number;
+    /** Optional fetch implementation override (useful for tests). */
+    fetch?: typeof globalThis.fetch;
+}
+export declare function applyUpstreamAuth(headers: Headers, apiKey: string): void;
