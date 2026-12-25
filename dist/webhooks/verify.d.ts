@@ -5,8 +5,8 @@ export interface VerifyTokenSvcWebhookInput {
     rawBody: string | Buffer;
     /** Request headers as Web `Headers` or Node `IncomingHttpHeaders` / plain record. */
     headers: WebhookHeadersInput;
-    /** Shared webhook signing secret configured for the organization. */
-    secret: string;
+    /** Shared webhook signing secret (or array of candidate secrets for zero-downtime rotation). */
+    secret: string | readonly string[];
     /** Configurable header prefix matching `WEBHOOK_HEADER_PREFIX` on token-svc (default `'X-TokenSvc'`). */
     headerPrefix?: string;
     /** Maximum allowed clock skew in seconds for V2 timestamps (default `300`). */
@@ -25,14 +25,6 @@ export type VerifyTokenSvcWebhookResult = {
     valid: false;
     reason: string;
 };
-/**
- * Verifies outbound webhook HMAC-SHA256 signatures emitted by `token-svc`.
- *
- * Supports V2 (`<prefix>-Signature-V2` over `"v2.<timestamp>.<eventId>.<body>"`
- * with replay-tolerance validation) and optional legacy V1 fallback
- * (`<prefix>-Signature` over `"<body>"`). Uses double-HMAC SHA-256 comparison
- * with `timingSafeEqual` to avoid length-dependent timing leaks.
- */
 export declare function verifyTokenSvcWebhook(input: VerifyTokenSvcWebhookInput): VerifyTokenSvcWebhookResult;
 /**
  * Parses a verified raw webhook body into a typed `TokenSvcWebhookEventDTO`

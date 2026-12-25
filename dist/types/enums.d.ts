@@ -136,3 +136,7 @@ export declare enum WebhookDeliveryStatusENUM {
     FAILED = "FAILED",
     SKIPPED = "SKIPPED"
 }
+export declare enum MeterBreakdownGranularityENUM {
+    DAY = "day",
+    HOUR = "hour"
+}

@@ -86,6 +86,8 @@ export class TokenSvcClient {
     usage;
     budget;
     meters;
+    plans;
+    entitlements;
     fees;
     caps;
     billingTargets;
@@ -326,6 +328,58 @@ export class TokenSvcClient {
             }),
             voidEvent: (orgId, eventId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-events/${encodeURIComponent(eventId)}/void`, { body: dto, reqOpts: opts }),
             getOrgRatingSummary: (orgId, params, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/rating-summary`, { query: { from: params.from, to: params.to }, reqOpts: opts }),
+            orgMeterBreakdown: (orgId, params, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-usage/breakdown`, {
+                query: {
+                    meterSlug: params.meterSlug,
+                    from: params.from,
+                    to: params.to,
+                    granularity: params.granularity,
+                    groupBy: params.groupBy,
+                },
+                reqOpts: opts,
+            }),
+            crossOrgRatingSummary: (params, opts) => this.request('GET', '/v1/admin/rating/cross-org-summary', {
+                query: {
+                    from: params.from,
+                    to: params.to,
+                    onlyActive: params.onlyActive !== undefined ? String(params.onlyActive) : undefined,
+                },
+                reqOpts: opts,
+            }),
+        };
+        this.plans = {
+            list: (opts) => this.request('GET', '/v1/admin/plans', { reqOpts: opts }),
+            get: (id, opts) => this.request('GET', `/v1/admin/plans/${encodeURIComponent(id)}`, { reqOpts: opts }),
+            create: (dto, opts) => this.request('POST', '/v1/admin/plans', { body: dto, reqOpts: opts }),
+            update: (id, dto, opts) => this.request('PATCH', `/v1/admin/plans/${encodeURIComponent(id)}`, { body: dto, reqOpts: opts }),
+            remove: (id, opts) => this.request('DELETE', `/v1/admin/plans/${encodeURIComponent(id)}`, { reqOpts: opts }),
+            getForOrg: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/plan`, { reqOpts: opts }),
+            assignToOrg: (orgId, dto, opts) => this.request('PUT', `/v1/admin/organizations/${encodeURIComponent(orgId)}/plan`, { body: dto, reqOpts: opts }),
+            unassignFromOrg: (orgId, opts) => this.request('DELETE', `/v1/admin/organizations/${encodeURIComponent(orgId)}/plan`, { reqOpts: opts }),
+            getOrgEntitlements: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/entitlements`, { reqOpts: opts }),
+        };
+        this.entitlements = {
+            get: (opts) => this.request('GET', '/v1/entitlements', { authKind: 'org', reqOpts: opts }),
+            hasFeature: async (key, opts) => {
+                const snap = await this.entitlements.get(opts);
+                return Boolean(snap.entitlements[key]);
+            },
+            meterUsageSummary: (params, opts) => this.request('GET', '/v1/meter-usage/summary', {
+                query: { from: params.from, to: params.to },
+                authKind: 'org',
+                reqOpts: opts,
+            }),
+            meterUsageBreakdown: (params, opts) => this.request('GET', '/v1/meter-usage/breakdown', {
+                query: {
+                    meterSlug: params.meterSlug,
+                    from: params.from,
+                    to: params.to,
+                    granularity: params.granularity,
+                    groupBy: params.groupBy,
+                },
+                authKind: 'org',
+                reqOpts: opts,
+            }),
         };
         this.fees = {
             list: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/fee-schedules`, { reqOpts: opts }),

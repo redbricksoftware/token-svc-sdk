@@ -77,8 +77,23 @@ export interface TokenSvcProxyBaseOptions {
   blockedPrefixes?: readonly string[];
   /** Timeout (ms) for upstream requests (default 15_000). */
   timeoutMs?: number;
+  /** Timeout (ms) for streaming AI/MCP/CSV proxy routes (default 120_000). */
+  streamTimeoutMs?: number;
   /** Optional fetch implementation override (useful for tests). */
   fetch?: typeof globalThis.fetch;
+}
+
+const STREAMING_PATH_PATTERNS: readonly RegExp[] = [
+  /^\/v1\/admin\/ai\/chat$/,
+  /^\/v1\/ai\/chat$/,
+  /^\/v1\/mcp(\/|$)/,
+  /^\/v1\/admin\/organizations\/[^/]+\/exports\/[^/]+\.csv$/,
+  /^\/v1\/admin\/organizations\/[^/]+\/usage\.csv$/,
+];
+
+/** Returns true for long-lived chunked/SSE routes (AI chat, MCP, CSV streams). */
+export function isStreamingProxyPath(path: string): boolean {
+  return STREAMING_PATH_PATTERNS.some((re) => re.test(path));
 }
 
 export function applyUpstreamAuth(headers: Headers, apiKey: string): void {

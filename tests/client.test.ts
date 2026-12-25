@@ -424,6 +424,80 @@ describe('TokenSvcClient', () => {
     );
   });
 
+  it('covers Phase 5 plans, entitlements, meter breakdown, and cross-org rating summary', async () => {
+    const calls: Array<{ url: string; method: string; auth: string | null }> = [];
+    const mockFetch = jest.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const headers = new Headers(init?.headers);
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push({ url, method, auth: headers.get('Authorization') ?? headers.get('X-Admin-Key') });
+      if (method === 'DELETE') return new Response(null, { status: 204 });
+      if (url.endsWith('/v1/entitlements')) {
+        return jsonResponse({
+          orgId: 'org-1',
+          plan: { id: 'p1', slug: 'pro', name: 'Pro' },
+          assignedAt: '2026-12-25T00:00:00.000Z',
+          effectiveFrom: '2026-12-25T00:00:00.000Z',
+          entitlements: { sso: true, maxSeats: 25 },
+          meterCaps: [],
+          credits: { configured: false, canProceed: true },
+        });
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    const client = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      adminKey: 'tok_admin_test',
+      apiKey: 'tok_live_org',
+      fetch: mockFetch,
+    });
+
+    await client.plans.list();
+    await client.plans.get('p1');
+    await client.plans.create({ slug: 'pro', name: 'Pro', entitlements: { sso: true } });
+    await client.plans.update('p1', { name: 'Pro Plus' });
+    await client.plans.remove('p1');
+    await client.plans.getForOrg('org-1');
+    await client.plans.assignToOrg('org-1', { planSlug: 'pro', applyDefaults: true });
+    await client.plans.unassignFromOrg('org-1');
+    await client.plans.getOrgEntitlements('org-1');
+
+    const hasSso = await client.entitlements.hasFeature('sso');
+    expect(hasSso).toBe(true);
+    const hasMissing = await client.entitlements.hasFeature('auditLogs');
+    expect(hasMissing).toBe(false);
+    await client.entitlements.meterUsageSummary({ from: '2026-12-01', to: '2027-01-01' });
+    await client.entitlements.meterUsageBreakdown({
+      meterSlug: 'api-calls',
+      from: '2026-12-01',
+      to: '2027-01-01',
+      granularity: 'hour',
+      groupBy: 'region',
+    });
+
+    await client.meters.orgMeterBreakdown('org-1', {
+      meterSlug: 'api-calls',
+      from: '2026-12-01',
+      to: '2027-01-01',
+      granularity: 'day',
+      groupBy: 'subjectId',
+    });
+    await client.meters.crossOrgRatingSummary({ from: '2026-12-01', to: '2027-01-01', onlyActive: true });
+
+    expect(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/v1/admin/organizations/org-1/plan'))).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.auth === 'Bearer tok_live_org' &&
+          c.url.includes('/v1/meter-usage/breakdown?meterSlug=api-calls&from=2026-12-01&to=2027-01-01&granularity=hour&groupBy=region'),
+      ),
+    ).toBe(true);
+    expect(
+      calls.some((c) => c.url.includes('/v1/admin/rating/cross-org-summary?from=2026-12-01&to=2027-01-01&onlyActive=true')),
+    ).toBe(true);
+  });
+
   it('throws TokenSvcApiError on non-2xx responses', async () => {
     const mockFetch = jest.fn<typeof fetch>().mockResolvedValue(
       jsonResponse({ message: ['bad field'], code: 'VALIDATION_ERROR', field: 'name' }, 422),

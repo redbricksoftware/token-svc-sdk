@@ -347,4 +347,107 @@ describe('createNodeProxyHandler', () => {
     );
     expect(resTimeout.getStatus()).toBe(504);
   });
+
+  it('streams AI UI message responses without buffering and preserves streaming headers', async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"text-delta","delta":"hello"}\n\n'));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    const fetchMock = jest.fn<typeof fetch>().mockResolvedValue(
+      new Response(stream, {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'x-vercel-ai-ui-message-stream': 'v1',
+          'cache-control': 'no-cache',
+          'x-accel-buffering': 'no',
+        },
+      }),
+    );
+
+    // Fetch proxy preserves headers and streams chunks
+    const fetchHandler = createFetchProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      fetch: fetchMock,
+      timeoutMs: 10,
+      streamTimeoutMs: 5_000,
+    });
+    const fResp = await fetchHandler(new Request('http://app.local/v1/admin/ai/chat', { method: 'POST', body: '{"messages":[]}' }));
+    expect(fResp.status).toBe(200);
+    expect(fResp.headers.get('x-vercel-ai-ui-message-stream')).toBe('v1');
+    expect(fResp.headers.get('cache-control')).toBe('no-cache');
+    expect(fResp.headers.get('x-accel-buffering')).toBe('no');
+    expect(await fResp.text()).toContain('text-delta');
+
+    // Node proxy flushes headers and streams chunks
+    const nodeHandler = createNodeProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      fetch: fetchMock,
+      timeoutMs: 10,
+      streamTimeoutMs: 5_000,
+    });
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode('chunk-a'));
+            controller.close();
+          },
+        }),
+        {
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream',
+            'x-vercel-ai-ui-message-stream': 'v1',
+          },
+        },
+      ),
+    );
+    const req = Object.assign(Readable.from(['{"messages":[]}']), {
+      method: 'POST',
+      url: '/v1/ai/chat',
+      headers: { 'content-type': 'application/json' },
+    }) as unknown as NodeProxyRequest;
+    const mockRes = createMockNodeResponse();
+    const flushHeaders = jest.fn();
+    Object.assign(mockRes.res, { flushHeaders });
+    await nodeHandler(req, mockRes.res);
+    expect(flushHeaders).toHaveBeenCalledTimes(1);
+    expect(mockRes.getHeaders()['x-vercel-ai-ui-message-stream']).toBe('v1');
+    expect(mockRes.getBody()).toBe('chunk-a');
+  });
+
+  it('propagates client abort signal on streaming fetch proxy', async () => {
+    let seenSignal: AbortSignal | null | undefined;
+    const fetchMock = jest.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      seenSignal = init?.signal;
+      await new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+      return new Response('never');
+    });
+    const handler = createFetchProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      fetch: fetchMock,
+    });
+    const clientCtrl = new AbortController();
+    const promise = handler(
+      new Request('http://app.local/v1/admin/ai/chat', {
+        method: 'POST',
+        body: '{"messages":[]}',
+        signal: clientCtrl.signal,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    clientCtrl.abort('user-cancelled');
+    await promise;
+    expect(seenSignal?.aborted).toBe(true);
+  });
 });

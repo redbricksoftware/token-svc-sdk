@@ -158,3 +158,8 @@ export enum WebhookDeliveryStatusENUM {
   FAILED = 'FAILED',
   SKIPPED = 'SKIPPED',
 }
+
+export enum MeterBreakdownGranularityENUM {
+  DAY = 'day',
+  HOUR = 'hour',
+}

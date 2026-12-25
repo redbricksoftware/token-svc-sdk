@@ -8,7 +8,7 @@ Zero-dependency TypeScript SDK, pure wire types/enums, streaming reverse-proxy h
   - `@redbricksoftware/token-svc-sdk` — pure TS wire types, enums, `TokenSvcApiError`, native-`fetch` `TokenSvcClient` (`createTokenSvcClient`), and `verifyTokenSvcWebhook`.
   - `@redbricksoftware/token-svc-sdk/types` — pure types & enums only (zero runtime client code, safe for browser bundles like `@redbricksoftware/token-svc-ui`).
   - `@redbricksoftware/token-svc-sdk/proxy` — drop-in authenticated streaming reverse-proxy handlers for both Web Fetch (`Request => Response`) and Node.js (`IncomingMessage/ServerResponse`) with segment-safe `stripPrefix`.
-  - `@redbricksoftware/token-svc-sdk/webhooks` — `verifyTokenSvcWebhook` (V2 timestamped replay-safe + optional legacy V1 constant-time double-HMAC SHA-256 verification) and `parseTokenSvcWebhookEvent` (typed discriminated union parser for credit, meter, and test events).
+  - `@redbricksoftware/token-svc-sdk/webhooks` — `verifyTokenSvcWebhook` (V2 timestamped replay-safe + optional legacy V1 constant-time double-HMAC SHA-256 verification, supports rotated secret arrays), `parseTokenSvcWebhookEvent` (typed discriminated union parser), and `createTokenSvcWebhookRouter` (typed event dispatcher).
 
 ## Companion Repositories
 

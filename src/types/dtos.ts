@@ -937,6 +937,10 @@ export interface MeterRateCardDTO {
   currency: string;
   unitPriceMicroCents: string;
   packageSizeMicro: string | null;
+  includedQuantityMicro: string;
+  includedQuantityDecimal: string;
+  minimumChargeCents: string | null;
+  maximumChargeCents: string | null;
   tiers: PricingTierDTO[] | null;
   effectiveFrom: string;
   publishedAt: string | null;
@@ -950,6 +954,9 @@ export interface CreateMeterRateCardDTO {
   currency?: string;
   unitPriceMicroCents?: string;
   packageSizeMicro?: string | null;
+  includedQuantity?: string;
+  minimumChargeCents?: string | null;
+  maximumChargeCents?: string | null;
   tiers?: PricingTierDTO[] | null;
   effectiveFrom?: string;
 }
@@ -963,6 +970,10 @@ export interface SimulateMeterRateResponseDTO {
   pricingModel: PricingModelENUM;
   quantityMicro: string;
   quantityDecimal: string;
+  includedQuantityDecimal: string;
+  billableQuantityDecimal: string;
+  minimumChargeCents: string | null;
+  maximumChargeCents: string | null;
   totalMicroCents: string;
   totalCents: string;
   totalUsd: string;
@@ -1277,4 +1288,197 @@ export interface ListBillingSubmissionsParams extends CursorPageParams {
   targetId?: string;
   orgId?: string;
   status?: BillingSubmissionStatusENUM;
+}
+
+// --- Phase 5: Plans, Assignments, Entitlements & Meter Analytics ---
+
+export type EntitlementValue = boolean | number | string;
+
+export interface PlanCreditPolicyDefaultsDTO {
+  billingMode?: BillingModeENUM;
+  billingPeriod?: CreditBillingPeriodENUM;
+  allotmentCredits?: string;
+  overageCapCredits?: string | null;
+  rolloverPercent?: number;
+  thresholdPercents?: number[];
+  negotiatedOverageRateMicroCents?: string | null;
+  dailyCutoffCredits?: string | null;
+  weeklyCutoffCredits?: string | null;
+  dailyWarningCredits?: string | null;
+  weeklyWarningCredits?: string | null;
+  metered?: boolean;
+}
+
+export interface PlanFeeDefaultDTO {
+  kind: ChargeKindENUM;
+  cadence: ChargeCadenceENUM;
+  sku: string;
+  name: string;
+  amountCents: string;
+  currency?: string;
+}
+
+export interface PlanMeterCapDefaultDTO {
+  meterSlug: string;
+  window: MeterCapWindowENUM;
+  dimensionKey?: string | null;
+  dimensionValue?: string | null;
+  softCap?: string | null;
+  hardCap?: string | null;
+  thresholdPercents?: number[];
+  enforceHardCap?: boolean;
+}
+
+export interface PlanDTO {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  isActive: boolean;
+  creditPolicyDefaults: PlanCreditPolicyDefaultsDTO | null;
+  feeDefaults: PlanFeeDefaultDTO[];
+  meterCapDefaults: PlanMeterCapDefaultDTO[];
+  entitlements: Record<string, EntitlementValue>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreatePlanDTO {
+  slug: string;
+  name: string;
+  description?: string | null;
+  isActive?: boolean;
+  creditPolicyDefaults?: PlanCreditPolicyDefaultsDTO | null;
+  feeDefaults?: PlanFeeDefaultDTO[];
+  meterCapDefaults?: PlanMeterCapDefaultDTO[];
+  entitlements?: Record<string, EntitlementValue>;
+}
+
+export interface UpdatePlanDTO {
+  name?: string;
+  description?: string | null;
+  isActive?: boolean;
+  creditPolicyDefaults?: PlanCreditPolicyDefaultsDTO | null;
+  feeDefaults?: PlanFeeDefaultDTO[];
+  meterCapDefaults?: PlanMeterCapDefaultDTO[];
+  entitlements?: Record<string, EntitlementValue>;
+}
+
+export interface OrgPlanAssignmentDTO {
+  id: string;
+  orgId: string;
+  planId: string;
+  plan: PlanDTO;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  entitlementOverrides: Record<string, EntitlementValue>;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AssignOrgPlanDTO {
+  planId?: string;
+  planSlug?: string;
+  effectiveFrom?: string;
+  applyDefaults?: boolean;
+  entitlementOverrides?: Record<string, EntitlementValue>;
+}
+
+export interface OrgMeterCapEntitlementDTO {
+  capId: string;
+  meterSlug: string;
+  meterDisplayName: string;
+  unit: string;
+  window: MeterCapWindowENUM;
+  dimensionKey: string | null;
+  dimensionValue: string | null;
+  usedDecimal: string;
+  softCapDecimal: string | null;
+  hardCapDecimal: string | null;
+  thresholdPercents: number[];
+  enforceHardCap: boolean;
+  softCapExceeded: boolean;
+  hardCapExceeded: boolean;
+  utilizationPercent: number | null;
+}
+
+export interface OrgEntitlementsSnapshotDTO {
+  orgId: string;
+  plan: { id: string; slug: string; name: string } | null;
+  assignedAt: string | null;
+  effectiveFrom: string | null;
+  entitlements: Record<string, EntitlementValue>;
+  meterCaps: OrgMeterCapEntitlementDTO[];
+  credits: CreditVerdictDTO;
+}
+
+export interface MeterUsageBreakdownParams {
+  meterSlug: string;
+  from: string;
+  to: string;
+  granularity?: 'day' | 'hour';
+  groupBy?: string;
+}
+
+export interface MeterUsageBucketDTO {
+  bucketStart: string;
+  quantityMicro: string;
+  quantityDecimal: string;
+  eventCount: number;
+}
+
+export interface MeterUsageDimensionGroupDTO {
+  key: string;
+  quantityMicro: string;
+  quantityDecimal: string;
+  eventCount: number;
+}
+
+export interface MeterUsageBreakdownResponseDTO {
+  orgId: string;
+  meterSlug: string;
+  unit: string;
+  from: string;
+  to: string;
+  granularity: 'day' | 'hour';
+  totalQuantityMicro: string;
+  totalQuantityDecimal: string;
+  totalEvents: number;
+  buckets: MeterUsageBucketDTO[];
+  groupBy: string | null;
+  groups: MeterUsageDimensionGroupDTO[];
+}
+
+export interface CrossOrgRatingSummaryParams {
+  from: string;
+  to: string;
+  onlyActive?: boolean;
+}
+
+export interface CrossOrgRatingRowDTO {
+  orgId: string;
+  orgName: string;
+  currency: string;
+  isActive: boolean;
+  llmTotalCents: string;
+  meterTotalCents: string;
+  feeTotalCents: string;
+  totalCents: string;
+  totalUsd: string;
+  totalCreditsMicro: string;
+  lineCount: number;
+}
+
+export interface CrossOrgRatingSummaryDTO {
+  from: string;
+  to: string;
+  orgCount: number;
+  llmTotalCents: string;
+  meterTotalCents: string;
+  feeTotalCents: string;
+  totalCents: string;
+  totalUsd: string;
+  totalCreditsMicro: string;
+  orgs: CrossOrgRatingRowDTO[];
 }

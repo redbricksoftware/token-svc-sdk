@@ -159,3 +159,8 @@ export var WebhookDeliveryStatusENUM;
     WebhookDeliveryStatusENUM["FAILED"] = "FAILED";
     WebhookDeliveryStatusENUM["SKIPPED"] = "SKIPPED";
 })(WebhookDeliveryStatusENUM || (WebhookDeliveryStatusENUM = {}));
+export var MeterBreakdownGranularityENUM;
+(function (MeterBreakdownGranularityENUM) {
+    MeterBreakdownGranularityENUM["DAY"] = "day";
+    MeterBreakdownGranularityENUM["HOUR"] = "hour";
+})(MeterBreakdownGranularityENUM || (MeterBreakdownGranularityENUM = {}));

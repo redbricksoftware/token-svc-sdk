@@ -30,11 +30,7 @@ function getHeader(headers, name) {
  * (`<prefix>-Signature` over `"<body>"`). Uses double-HMAC SHA-256 comparison
  * with `timingSafeEqual` to avoid length-dependent timing leaks.
  */
-export function verifyTokenSvcWebhook(input) {
-    const secret = input.secret;
-    if (!secret) {
-        return { valid: false, reason: 'missing secret' };
-    }
+function verifyWithSingleSecret(input, secret) {
     const rawBody = Buffer.isBuffer(input.rawBody) ? input.rawBody.toString('utf8') : input.rawBody;
     const prefix = input.headerPrefix?.trim() || 'X-TokenSvc';
     const toleranceSec = input.toleranceSec ?? 300;
@@ -76,6 +72,21 @@ export function verifyTokenSvcWebhook(input) {
     }
     const parsedTs = tsRaw && /^\d+$/.test(tsRaw) && Number.isSafeInteger(Number(tsRaw)) ? Number(tsRaw) : null;
     return { valid: true, version: 'v1', eventId, timestamp: parsedTs };
+}
+export function verifyTokenSvcWebhook(input) {
+    const candidates = (Array.isArray(input.secret) ? input.secret : [input.secret]).filter((s) => typeof s === 'string' && s.length > 0);
+    if (candidates.length === 0) {
+        return { valid: false, reason: 'missing secret' };
+    }
+    let lastFailure = { valid: false, reason: 'invalid signature' };
+    for (const secret of candidates) {
+        const result = verifyWithSingleSecret(input, secret);
+        if (result.valid) {
+            return result;
+        }
+        lastFailure = result;
+    }
+    return lastFailure;
 }
 /**
  * Parses a verified raw webhook body into a typed `TokenSvcWebhookEventDTO`

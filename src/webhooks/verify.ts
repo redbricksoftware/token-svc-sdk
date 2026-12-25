@@ -8,8 +8,8 @@ export interface VerifyTokenSvcWebhookInput {
   rawBody: string | Buffer;
   /** Request headers as Web `Headers` or Node `IncomingHttpHeaders` / plain record. */
   headers: WebhookHeadersInput;
-  /** Shared webhook signing secret configured for the organization. */
-  secret: string;
+  /** Shared webhook signing secret (or array of candidate secrets for zero-downtime rotation). */
+  secret: string | readonly string[];
   /** Configurable header prefix matching `WEBHOOK_HEADER_PREFIX` on token-svc (default `'X-TokenSvc'`). */
   headerPrefix?: string;
   /** Maximum allowed clock skew in seconds for V2 timestamps (default `300`). */
@@ -57,12 +57,7 @@ function getHeader(headers: WebhookHeadersInput, name: string): string | undefin
  * (`<prefix>-Signature` over `"<body>"`). Uses double-HMAC SHA-256 comparison
  * with `timingSafeEqual` to avoid length-dependent timing leaks.
  */
-export function verifyTokenSvcWebhook(input: VerifyTokenSvcWebhookInput): VerifyTokenSvcWebhookResult {
-  const secret = input.secret;
-  if (!secret) {
-    return { valid: false, reason: 'missing secret' };
-  }
-
+function verifyWithSingleSecret(input: VerifyTokenSvcWebhookInput, secret: string): VerifyTokenSvcWebhookResult {
   const rawBody = Buffer.isBuffer(input.rawBody) ? input.rawBody.toString('utf8') : input.rawBody;
   const prefix = input.headerPrefix?.trim() || 'X-TokenSvc';
   const toleranceSec = input.toleranceSec ?? 300;
@@ -111,6 +106,25 @@ export function verifyTokenSvcWebhook(input: VerifyTokenSvcWebhookInput): Verify
 
   const parsedTs = tsRaw && /^\d+$/.test(tsRaw) && Number.isSafeInteger(Number(tsRaw)) ? Number(tsRaw) : null;
   return { valid: true, version: 'v1', eventId, timestamp: parsedTs };
+}
+
+export function verifyTokenSvcWebhook(input: VerifyTokenSvcWebhookInput): VerifyTokenSvcWebhookResult {
+  const candidates = (Array.isArray(input.secret) ? input.secret : [input.secret]).filter(
+    (s): s is string => typeof s === 'string' && s.length > 0,
+  );
+  if (candidates.length === 0) {
+    return { valid: false, reason: 'missing secret' };
+  }
+
+  let lastFailure: VerifyTokenSvcWebhookResult = { valid: false, reason: 'invalid signature' };
+  for (const secret of candidates) {
+    const result = verifyWithSingleSecret(input, secret);
+    if (result.valid) {
+      return result;
+    }
+    lastFailure = result;
+  }
+  return lastFailure;
 }
 
 /**

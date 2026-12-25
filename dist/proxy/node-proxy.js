@@ -1,12 +1,15 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { applyUpstreamAuth, validateAndStripProxyPath, } from './path-guard.js';
+import { applyUpstreamAuth, isStreamingProxyPath, validateAndStripProxyPath, } from './path-guard.js';
 const SAFE_RESPONSE_HEADERS = [
     'content-type',
     'content-disposition',
     'location',
     'x-request-id',
     'retry-after',
+    'x-vercel-ai-ui-message-stream',
+    'cache-control',
+    'x-accel-buffering',
 ];
 function writeJson(res, status, payload) {
     if (res.headersSent) {
@@ -46,6 +49,7 @@ export function createNodeProxyHandler(options) {
     const baseUrl = options.baseUrl.replace(/\/+$/, '');
     const fetchImpl = options.fetch ?? globalThis.fetch;
     const timeoutMs = options.timeoutMs ?? 15_000;
+    const streamTimeoutMs = options.streamTimeoutMs ?? 120_000;
     return async function handleTokenSvcNodeProxy(req, res) {
         const rawUrl = req.originalUrl ?? req.url ?? '/';
         const qIndex = rawUrl.indexOf('?');
@@ -74,8 +78,22 @@ export function createNodeProxyHandler(options) {
         }
         const method = (req.method ?? 'GET').toUpperCase();
         const targetUrl = `${baseUrl}${guard.path}${search}`;
+        const streaming = isStreamingProxyPath(guard.path);
         const timeoutCtrl = new AbortController();
-        const timer = setTimeout(() => timeoutCtrl.abort('timeout'), timeoutMs);
+        const timer = setTimeout(() => timeoutCtrl.abort('timeout'), streaming ? streamTimeoutMs : timeoutMs);
+        const onClientClose = () => {
+            if (!res.writableEnded)
+                timeoutCtrl.abort('client-closed');
+        };
+        if (typeof req.once === 'function') {
+            req.once('close', onClientClose);
+        }
+        const cleanupAbort = () => {
+            clearTimeout(timer);
+            if (typeof req.removeListener === 'function') {
+                req.removeListener('close', onClientClose);
+            }
+        };
         const hasBody = method === 'POST' || method === 'PUT' || method === 'PATCH';
         const rawBody = hasBody ? await readRawBody(req) : undefined;
         if (rawBody !== undefined && !upstreamHeaders.has('Content-Type')) {
@@ -91,7 +109,10 @@ export function createNodeProxyHandler(options) {
             });
         }
         catch {
-            clearTimeout(timer);
+            cleanupAbort();
+            if (timeoutCtrl.signal.reason === 'client-closed') {
+                return;
+            }
             if (timeoutCtrl.signal.reason === 'timeout') {
                 writeJson(res, 504, { message: 'token-svc timed out' });
                 return;
@@ -99,7 +120,9 @@ export function createNodeProxyHandler(options) {
             writeJson(res, 502, { message: 'token-svc is unreachable' });
             return;
         }
-        clearTimeout(timer);
+        if (!streaming) {
+            cleanupAbort();
+        }
         if (upstream.status >= 500) {
             if (upstream.status === 503) {
                 writeJson(res, 503, { message: 'token-svc is temporarily unavailable', upstreamStatus: 503 });
@@ -119,10 +142,18 @@ export function createNodeProxyHandler(options) {
                 res.setHeader(h, val);
         }
         if (upstream.status === 204 || upstream.body === null) {
+            cleanupAbort();
             res.end();
             return;
         }
         if (typeof res.write === 'function' && typeof res.once === 'function') {
+            const contentTypeHeader = upstream.headers.get('content-type') ?? '';
+            const isStreamResponse = streaming ||
+                contentTypeHeader.includes('text/event-stream') ||
+                Boolean(upstream.headers.get('x-vercel-ai-ui-message-stream'));
+            if (isStreamResponse && typeof res.flushHeaders === 'function') {
+                res.flushHeaders();
+            }
             try {
                 await pipeline(Readable.fromWeb(upstream.body), res);
             }
@@ -131,9 +162,17 @@ export function createNodeProxyHandler(options) {
                     res.end();
                 }
             }
+            finally {
+                cleanupAbort();
+            }
             return;
         }
-        const buf = Buffer.from(await upstream.arrayBuffer());
-        res.end(buf);
+        try {
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            res.end(buf);
+        }
+        finally {
+            cleanupAbort();
+        }
     };
 }

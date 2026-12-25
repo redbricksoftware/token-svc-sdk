@@ -51,6 +51,17 @@ export function validateAndStripProxyPath(rawPathname, stripPrefix, blockedPrefi
     }
     return { ok: true, path: normalized };
 }
+const STREAMING_PATH_PATTERNS = [
+    /^\/v1\/admin\/ai\/chat$/,
+    /^\/v1\/ai\/chat$/,
+    /^\/v1\/mcp(\/|$)/,
+    /^\/v1\/admin\/organizations\/[^/]+\/exports\/[^/]+\.csv$/,
+    /^\/v1\/admin\/organizations\/[^/]+\/usage\.csv$/,
+];
+/** Returns true for long-lived chunked/SSE routes (AI chat, MCP, CSV streams). */
+export function isStreamingProxyPath(path) {
+    return STREAMING_PATH_PATTERNS.some((re) => re.test(path));
+}
 export function applyUpstreamAuth(headers, apiKey) {
     if (apiKey.startsWith('tok_live_')) {
         headers.set('Authorization', `Bearer ${apiKey}`);

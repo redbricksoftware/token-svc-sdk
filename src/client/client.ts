@@ -1,5 +1,6 @@
 import type {
   ApiKeyRowDTO,
+  AssignOrgPlanDTO,
   BatchMeterEventResponseDTO,
   BatchUsageResponseDTO,
   BillingExportRunRowDTO,
@@ -19,6 +20,7 @@ import type {
   CreateOrgDTO,
   CreateOrgFeeScheduleDTO,
   CreateOrgMeterCapDTO,
+  CreatePlanDTO,
   CreditEstimateDTO,
   CreditEstimateRequestDTO,
   CreditGrantRowDTO,
@@ -32,6 +34,8 @@ import type {
   CreditVerdictDTO,
   CrossOrgCostSummaryDTO,
   CrossOrgCostSummaryParams,
+  CrossOrgRatingSummaryDTO,
+  CrossOrgRatingSummaryParams,
   CursorPageParams,
   DailyUsageRollupResponseDTO,
   ExtendCreditRequestDTO,
@@ -53,16 +57,21 @@ import type {
   MeterEventResponseDTO,
   MeterEventRowDTO,
   MeterRateCardDTO,
+  MeterUsageBreakdownParams,
+  MeterUsageBreakdownResponseDTO,
   ModelCapabilityDTO,
   ModelPriceHistoryDTO,
   ModelPriceRowDTO,
   OrgApiKeyIssuedDTO,
+  OrgEntitlementsSnapshotDTO,
   OrgFeeScheduleDTO,
   OrgMeterCapDTO,
   OrgPeriodRatingSummaryDTO,
+  OrgPlanAssignmentDTO,
   OrgRowDTO,
   OrgWebhooksDTO,
   PageResultDTO,
+  PlanDTO,
   PostAdminMeterEventBatchDTO,
   PostAdminMeterEventDTO,
   PostAdminUsageBatchDTO,
@@ -98,6 +107,7 @@ import type {
   UpdateOrgFeeScheduleDTO,
   UpdateOrgMeterCapDTO,
   UpdateOrgWebhooksDTO,
+  UpdatePlanDTO,
   UsageBreakdownParams,
   UsageBreakdownResponseDTO,
   UsageEventResponseDTO,
@@ -305,6 +315,27 @@ export class TokenSvcClient {
     listOrgEvents: (orgId: string, params?: ListMeterEventsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<MeterEventRowDTO>>;
     voidEvent: (orgId: string, eventId: string, dto: VoidMeterEventDTO, opts?: TokenSvcRequestOptions) => Promise<MeterEventRowDTO>;
     getOrgRatingSummary: (orgId: string, params: UsageRollupsParams, opts?: TokenSvcRequestOptions) => Promise<OrgPeriodRatingSummaryDTO>;
+    orgMeterBreakdown: (orgId: string, params: MeterUsageBreakdownParams, opts?: TokenSvcRequestOptions) => Promise<MeterUsageBreakdownResponseDTO>;
+    crossOrgRatingSummary: (params: CrossOrgRatingSummaryParams, opts?: TokenSvcRequestOptions) => Promise<CrossOrgRatingSummaryDTO>;
+  };
+
+  readonly plans: {
+    list: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<PlanDTO>>;
+    get: (id: string, opts?: TokenSvcRequestOptions) => Promise<PlanDTO>;
+    create: (dto: CreatePlanDTO, opts?: TokenSvcRequestOptions) => Promise<PlanDTO>;
+    update: (id: string, dto: UpdatePlanDTO, opts?: TokenSvcRequestOptions) => Promise<PlanDTO>;
+    remove: (id: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+    getForOrg: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<OrgPlanAssignmentDTO | null>;
+    assignToOrg: (orgId: string, dto: AssignOrgPlanDTO, opts?: TokenSvcRequestOptions) => Promise<OrgPlanAssignmentDTO>;
+    unassignFromOrg: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+    getOrgEntitlements: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<OrgEntitlementsSnapshotDTO>;
+  };
+
+  readonly entitlements: {
+    get: (opts?: TokenSvcRequestOptions) => Promise<OrgEntitlementsSnapshotDTO>;
+    hasFeature: (key: string, opts?: TokenSvcRequestOptions) => Promise<boolean>;
+    meterUsageSummary: (params: UsageRollupsParams, opts?: TokenSvcRequestOptions) => Promise<OrgPeriodRatingSummaryDTO>;
+    meterUsageBreakdown: (params: MeterUsageBreakdownParams, opts?: TokenSvcRequestOptions) => Promise<MeterUsageBreakdownResponseDTO>;
   };
 
   readonly fees: {
@@ -772,6 +803,90 @@ export class TokenSvcClient {
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/rating-summary`,
           { query: { from: params.from, to: params.to }, reqOpts: opts },
         ),
+      orgMeterBreakdown: (orgId, params, opts) =>
+        this.request<MeterUsageBreakdownResponseDTO>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/meter-usage/breakdown`,
+          {
+            query: {
+              meterSlug: params.meterSlug,
+              from: params.from,
+              to: params.to,
+              granularity: params.granularity,
+              groupBy: params.groupBy,
+            },
+            reqOpts: opts,
+          },
+        ),
+      crossOrgRatingSummary: (params, opts) =>
+        this.request<CrossOrgRatingSummaryDTO>(
+          'GET',
+          '/v1/admin/rating/cross-org-summary',
+          {
+            query: {
+              from: params.from,
+              to: params.to,
+              onlyActive: params.onlyActive !== undefined ? String(params.onlyActive) : undefined,
+            },
+            reqOpts: opts,
+          },
+        ),
+    };
+
+    this.plans = {
+      list: (opts) => this.request<PageResultDTO<PlanDTO>>('GET', '/v1/admin/plans', { reqOpts: opts }),
+      get: (id, opts) => this.request<PlanDTO>('GET', `/v1/admin/plans/${encodeURIComponent(id)}`, { reqOpts: opts }),
+      create: (dto, opts) => this.request<PlanDTO>('POST', '/v1/admin/plans', { body: dto, reqOpts: opts }),
+      update: (id, dto, opts) =>
+        this.request<PlanDTO>('PATCH', `/v1/admin/plans/${encodeURIComponent(id)}`, { body: dto, reqOpts: opts }),
+      remove: (id, opts) => this.request<void>('DELETE', `/v1/admin/plans/${encodeURIComponent(id)}`, { reqOpts: opts }),
+      getForOrg: (orgId, opts) =>
+        this.request<OrgPlanAssignmentDTO | null>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/plan`,
+          { reqOpts: opts },
+        ),
+      assignToOrg: (orgId, dto, opts) =>
+        this.request<OrgPlanAssignmentDTO>(
+          'PUT',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/plan`,
+          { body: dto, reqOpts: opts },
+        ),
+      unassignFromOrg: (orgId, opts) =>
+        this.request<void>('DELETE', `/v1/admin/organizations/${encodeURIComponent(orgId)}/plan`, { reqOpts: opts }),
+      getOrgEntitlements: (orgId, opts) =>
+        this.request<OrgEntitlementsSnapshotDTO>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/entitlements`,
+          { reqOpts: opts },
+        ),
+    };
+
+    this.entitlements = {
+      get: (opts) =>
+        this.request<OrgEntitlementsSnapshotDTO>('GET', '/v1/entitlements', { authKind: 'org', reqOpts: opts }),
+      hasFeature: async (key, opts) => {
+        const snap = await this.entitlements.get(opts);
+        return Boolean(snap.entitlements[key]);
+      },
+      meterUsageSummary: (params, opts) =>
+        this.request<OrgPeriodRatingSummaryDTO>('GET', '/v1/meter-usage/summary', {
+          query: { from: params.from, to: params.to },
+          authKind: 'org',
+          reqOpts: opts,
+        }),
+      meterUsageBreakdown: (params, opts) =>
+        this.request<MeterUsageBreakdownResponseDTO>('GET', '/v1/meter-usage/breakdown', {
+          query: {
+            meterSlug: params.meterSlug,
+            from: params.from,
+            to: params.to,
+            granularity: params.granularity,
+            groupBy: params.groupBy,
+          },
+          authKind: 'org',
+          reqOpts: opts,
+        }),
     };
 
     this.fees = {

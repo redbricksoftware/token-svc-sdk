@@ -1,6 +1,10 @@
 import { describe, expect, it } from '@jest/globals';
 import { createHmac } from 'node:crypto';
-import { parseTokenSvcWebhookEvent, verifyTokenSvcWebhook } from '../src/webhooks/index.js';
+import {
+  createTokenSvcWebhookRouter,
+  parseTokenSvcWebhookEvent,
+  verifyTokenSvcWebhook,
+} from '../src/webhooks/index.js';
 import { MeterCapWindowENUM, WebhookEventTypeENUM } from '../src/types/enums.js';
 
 function sign(payload: string, secret: string): string {
@@ -180,5 +184,130 @@ describe('parseTokenSvcWebhookEvent', () => {
     expect(testEv.eventType).toBe(WebhookEventTypeENUM.WEBHOOK_TEST);
 
     expect(() => parseTokenSvcWebhookEvent('{"foo":"bar"}')).toThrow(/missing string eventType/);
+  });
+});
+
+describe('dual-secret rotation and createTokenSvcWebhookRouter', () => {
+  const oldSecret = 'whsec_old_111';
+  const newSecret = 'whsec_new_222';
+  const eventId = 'evt_rot_1';
+  const timestamp = 1_700_000_000;
+
+  it('accepts either active secret during zero-downtime rotation', () => {
+    const body = JSON.stringify({
+      eventType: WebhookEventTypeENUM.WEBHOOK_TEST,
+      occurredAt: '2026-12-25T00:00:00.000Z',
+      orgId: 'org-1',
+    });
+    const sigOld = sign(`v2.${timestamp}.${eventId}.${body}`, oldSecret);
+    const sigNew = sign(`v2.${timestamp}.${eventId}.${body}`, newSecret);
+
+    expect(
+      verifyTokenSvcWebhook({
+        rawBody: body,
+        secret: [newSecret, oldSecret],
+        nowSec: timestamp,
+        headers: {
+          'X-TokenSvc-Timestamp': String(timestamp),
+          'X-TokenSvc-Event-Id': eventId,
+          'X-TokenSvc-Signature-V2': sigOld,
+        },
+      }),
+    ).toEqual({ valid: true, version: 'v2', eventId, timestamp });
+
+    expect(
+      verifyTokenSvcWebhook({
+        rawBody: body,
+        secret: [newSecret, oldSecret],
+        nowSec: timestamp,
+        headers: {
+          'X-TokenSvc-Timestamp': String(timestamp),
+          'X-TokenSvc-Event-Id': eventId,
+          'X-TokenSvc-Signature-V2': sigNew,
+        },
+      }),
+    ).toEqual({ valid: true, version: 'v2', eventId, timestamp });
+
+    expect(
+      verifyTokenSvcWebhook({
+        rawBody: body,
+        secret: ['wrong_1', 'wrong_2'],
+        nowSec: timestamp,
+        headers: {
+          'X-TokenSvc-Timestamp': String(timestamp),
+          'X-TokenSvc-Event-Id': eventId,
+          'X-TokenSvc-Signature-V2': sigNew,
+        },
+      }),
+    ).toEqual({ valid: false, reason: 'invalid signature' });
+  });
+
+  it('routes verified typed events to matching handler and onAny', async () => {
+    const seen: string[] = [];
+    const router = createTokenSvcWebhookRouter({
+      secret: [newSecret, oldSecret],
+      handlers: {
+        [WebhookEventTypeENUM.METER_HARD_CAP_REACHED]: (ev, meta) => {
+          seen.push(`hard:${ev.meterSlug}:${meta.eventId}`);
+        },
+      },
+      onAny: (ev) => {
+        seen.push(`any:${ev.eventType}`);
+      },
+    });
+
+    const body = JSON.stringify({
+      eventType: WebhookEventTypeENUM.METER_HARD_CAP_REACHED,
+      occurredAt: '2026-12-25T00:00:00.000Z',
+      orgId: 'org-1',
+      capId: 'cap-1',
+      meterSlug: 'api-calls',
+      window: MeterCapWindowENUM.DAY,
+      windowKey: '2026-12-25',
+      thresholdKind: 'HARD_CAP',
+      usedMicro: '1000000',
+      limitMicro: '1000000',
+      usedDecimal: '1',
+      limitDecimal: '1',
+    });
+
+    const okRes = await router.handle({
+      rawBody: body,
+      nowSec: timestamp,
+      headers: {
+        'X-TokenSvc-Timestamp': String(timestamp),
+        'X-TokenSvc-Event-Id': eventId,
+        'X-TokenSvc-Signature-V2': sign(`v2.${timestamp}.${eventId}.${body}`, oldSecret),
+      },
+    });
+    expect(okRes.ok).toBe(true);
+    if (okRes.ok) {
+      expect(okRes.handled).toBe(true);
+      expect(okRes.event.eventType).toBe(WebhookEventTypeENUM.METER_HARD_CAP_REACHED);
+    }
+    expect(seen).toEqual(['hard:api-calls:evt_rot_1', 'any:meter.hard_cap_reached']);
+
+    const badSig = await router.handle({
+      rawBody: body,
+      nowSec: timestamp,
+      headers: {
+        'X-TokenSvc-Timestamp': String(timestamp),
+        'X-TokenSvc-Event-Id': eventId,
+        'X-TokenSvc-Signature-V2': 'sha256=deadbeef',
+      },
+    });
+    expect(badSig).toMatchObject({ ok: false, status: 401 });
+
+    const malformedBody = '{"notEventType":true}';
+    const badPayload = await router.handle({
+      rawBody: malformedBody,
+      nowSec: timestamp,
+      headers: {
+        'X-TokenSvc-Timestamp': String(timestamp),
+        'X-TokenSvc-Event-Id': eventId,
+        'X-TokenSvc-Signature-V2': sign(`v2.${timestamp}.${eventId}.${malformedBody}`, newSecret),
+      },
+    });
+    expect(badPayload).toMatchObject({ ok: false, status: 400 });
   });
 });

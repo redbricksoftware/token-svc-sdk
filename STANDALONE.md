@@ -6,10 +6,10 @@
 
 | Import | Contents | Target Environment |
 | --- | --- | --- |
-| `@redbricksoftware/token-svc-sdk` | All types, enums, `TokenSvcApiError`, `TokenSvcClient`, `createTokenSvcClient`, `verifyTokenSvcWebhook` | Node 20+, Bun, Deno, Edge |
+| `@redbricksoftware/token-svc-sdk` | All types, enums, `TokenSvcApiError`, `TokenSvcClient`, `createTokenSvcClient`, `TokenSvcMeterBatcher`, `verifyTokenSvcWebhook`, `createTokenSvcWebhookRouter` | Node 20+, Bun, Deno, Edge |
 | `@redbricksoftware/token-svc-sdk/types` | Pure TypeScript interfaces & runtime enums only (zero HTTP/client code) | Browsers (`token-svc-ui`), shared libs |
 | `@redbricksoftware/token-svc-sdk/proxy` | `createFetchProxyHandler`, `createNodeProxyHandler`, `validateAndStripProxyPath` | Node / Express / Nest / Next.js / Edge |
-| `@redbricksoftware/token-svc-sdk/webhooks` | `verifyTokenSvcWebhook` + `parseTokenSvcWebhookEvent` (V2 replay-safe + optional legacy V1 constant-time double-HMAC, typed event union) | Node 20+ (uses `node:crypto`) |
+| `@redbricksoftware/token-svc-sdk/webhooks` | `verifyTokenSvcWebhook` (single or rotated secret array) + `parseTokenSvcWebhookEvent` + `createTokenSvcWebhookRouter` | Node 20+ (uses `node:crypto`) |
 
 ## Client Namespaces (`createTokenSvcClient`)
 
@@ -22,7 +22,9 @@
 | `usage` | `record`, `recordBatch`, `recordAdmin`, `recordAdminBatch`, rollups, breakdown, cross-org summary |
 | `budget` | `getBalance` (org key), `estimate` (org key), policy CRUD, `setMetering`, `listGrants`, grants, reservations (`reserve`/`consume`/`release`/`extend`) |
 | `credit` | Credit peg get/set, credit rate card CRUD/publish/retire/margin readout, public rate cards, reconciliation |
-| `meters` | Meter CRUD, rate cards (CRUD/publish/retire/simulate), `record`/`recordBatch`/`recordAdmin`/`recordAdminBatch`, `listOrgEvents`, `voidEvent`, `getOrgRatingSummary` |
+| `meters` | Meter CRUD, rate cards (CRUD/publish/retire/simulate with free-tier & min/max terms), `record`/`recordBatch`/`recordAdmin`/`recordAdminBatch`, `listOrgEvents`, `voidEvent`, `getOrgRatingSummary`, `orgMeterBreakdown`, `crossOrgRatingSummary` |
+| `plans` | Reusable Plan CRUD, org plan assignment (`getForOrg`, `assignToOrg`, `unassignFromOrg`), `getOrgEntitlements` |
+| `entitlements` | Org-key self-service: `get`, `hasFeature`, `meterUsageSummary`, `meterUsageBreakdown` |
 | `fees` | Org `BASE_FEE` / `FLAT_FEE` schedule CRUD |
 | `caps` | Org meter/dimension cap CRUD, `check` (admin), `checkOrg` (org key) |
 | `billingTargets` | Target CRUD, `preview`, `submit`, `listSubmissions` (cursor-paginated), `downloadSubmissionCsv`, `replaySubmission` |
