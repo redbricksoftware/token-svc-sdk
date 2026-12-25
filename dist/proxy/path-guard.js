@@ -1,6 +1,18 @@
 const DEFAULT_BLOCKED_PREFIXES = ['/internal'];
-const INVALID_PATH_CHARS_RE = /[\\?#\x00-\x1f\x7f]/;
+const INVALID_PATH_LITERAL_CHARS_RE = /[\\?#]/;
 const MAX_DECODE_ROUNDS = 5;
+function hasInvalidPathChars(value) {
+    if (INVALID_PATH_LITERAL_CHARS_RE.test(value)) {
+        return true;
+    }
+    for (let i = 0; i < value.length; i += 1) {
+        const code = value.charCodeAt(i);
+        if (code <= 0x1f || code === 0x7f) {
+            return true;
+        }
+    }
+    return false;
+}
 /**
  * Pure POSIX-style path normalization so this module runs identically in Node
  * and Edge runtimes (no `node:path` import required).
@@ -28,7 +40,7 @@ function normalizePosixPath(input) {
  * prefixes (default: `/internal` and `/internal/*`) case-insensitively with 403.
  */
 export function validateAndStripProxyPath(rawPathname, stripPrefix, blockedPrefixes = DEFAULT_BLOCKED_PREFIXES) {
-    if (INVALID_PATH_CHARS_RE.test(rawPathname)) {
+    if (hasInvalidPathChars(rawPathname)) {
         return { ok: false, status: 400, message: 'invalid characters in proxy path' };
     }
     let stripped = rawPathname;
@@ -41,7 +53,7 @@ export function validateAndStripProxyPath(rawPathname, stripPrefix, blockedPrefi
     if (!stripped || !stripped.startsWith('/')) {
         stripped = stripped ? `/${stripped}` : '/';
     }
-    if (INVALID_PATH_CHARS_RE.test(stripped)) {
+    if (hasInvalidPathChars(stripped)) {
         return { ok: false, status: 400, message: 'invalid characters in proxy path' };
     }
     let decoded = stripped;
@@ -67,7 +79,7 @@ export function validateAndStripProxyPath(rawPathname, stripPrefix, blockedPrefi
     if (checkDecoded !== decoded) {
         return { ok: false, status: 400, message: 'excessive path encoding' };
     }
-    if (INVALID_PATH_CHARS_RE.test(decoded)) {
+    if (hasInvalidPathChars(decoded)) {
         return { ok: false, status: 400, message: 'invalid characters in proxy path' };
     }
     const normalized = normalizePosixPath(decoded.startsWith('/') ? decoded : `/${decoded}`);
