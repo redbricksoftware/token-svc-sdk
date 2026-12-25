@@ -16,7 +16,7 @@ export interface VerifyTokenSvcWebhookInput {
   toleranceSec?: number;
   /** Override current Unix timestamp in seconds (useful for deterministic tests). */
   nowSec?: number;
-  /** Allow legacy V1 `<prefix>-Signature` fallback when V2 signature header is absent (default `true`). */
+  /** Allow legacy V1 `<prefix>-Signature` fallback when V2 signature header is absent (default `false`). */
   allowLegacyV1?: boolean;
 }
 
@@ -62,7 +62,7 @@ function verifyWithSingleSecret(input: VerifyTokenSvcWebhookInput, secret: strin
   const prefix = input.headerPrefix?.trim() || 'X-TokenSvc';
   const toleranceSec = input.toleranceSec ?? 300;
   const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000);
-  const allowLegacyV1 = input.allowLegacyV1 ?? true;
+  const allowLegacyV1 = input.allowLegacyV1 ?? false;
 
   const sigV2 = getHeader(input.headers, `${prefix}-Signature-V2`)?.trim();
   const tsRaw = getHeader(input.headers, `${prefix}-Timestamp`)?.trim();

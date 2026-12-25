@@ -107,6 +107,39 @@ describe('validateAndStripProxyPath', () => {
       message: 'malformed path encoding',
     });
   });
+
+  it('blocks double-encoded traversal, case variants, and smuggling characters', () => {
+    expect(validateAndStripProxyPath('/%252e%252e/internal/secret')).toEqual({
+      ok: false,
+      status: 403,
+      message: 'internal paths are not proxied',
+    });
+    expect(validateAndStripProxyPath('/Internal/metrics')).toEqual({
+      ok: false,
+      status: 403,
+      message: 'internal paths are not proxied',
+    });
+    expect(validateAndStripProxyPath('/v1/orgs?admin=1')).toEqual({
+      ok: false,
+      status: 400,
+      message: 'invalid characters in proxy path',
+    });
+    expect(validateAndStripProxyPath('/v1/orgs#frag')).toEqual({
+      ok: false,
+      status: 400,
+      message: 'invalid characters in proxy path',
+    });
+    expect(validateAndStripProxyPath('/v1/orgs\\internal')).toEqual({
+      ok: false,
+      status: 400,
+      message: 'invalid characters in proxy path',
+    });
+    expect(validateAndStripProxyPath('/v1/orgs%0aevil')).toEqual({
+      ok: false,
+      status: 400,
+      message: 'invalid characters in proxy path',
+    });
+  });
 });
 
 describe('createFetchProxyHandler', () => {
@@ -449,5 +482,40 @@ describe('createNodeProxyHandler', () => {
     clientCtrl.abort('user-cancelled');
     await promise;
     expect(seenSignal?.aborted).toBe(true);
+  });
+
+  it('sends redirect: manual and returns 413 when body exceeds maxBodyBytes on fetch and node proxies', async () => {
+    const mockFetch = jest.fn<typeof fetch>().mockResolvedValue(new Response('{}', { status: 200 }));
+    const fetchHandler = createFetchProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      maxBodyBytes: 10,
+      fetch: mockFetch,
+    });
+
+    await fetchHandler(new Request('http://app.local/v1/orgs', { method: 'GET' }));
+    expect(mockFetch.mock.calls[0][1]?.redirect).toBe('manual');
+
+    const tooLargeFetch = await fetchHandler(
+      new Request('http://app.local/v1/orgs', { method: 'POST', body: '0123456789abcdef' }),
+    );
+    expect(tooLargeFetch.status).toBe(413);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    const nodeHandler = createNodeProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      maxBodyBytes: 10,
+      fetch: mockFetch,
+    });
+    const req = Object.assign(Readable.from([Buffer.from('0123456789abcdef')]), {
+      method: 'POST',
+      originalUrl: '/v1/orgs',
+      headers: { 'content-type': 'application/json' },
+    }) as unknown as NodeProxyRequest;
+    const mockRes = createMockNodeResponse();
+    await nodeHandler(req, mockRes.res);
+    expect(mockRes.getStatus()).toBe(413);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });

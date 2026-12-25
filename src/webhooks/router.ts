@@ -93,9 +93,14 @@ export function createTokenSvcWebhookRouter(options: TokenSvcWebhookRouterOption
       };
 
       let handled = false;
-      const handler = options.handlers?.[event.eventType] as
-        | ((evt: TokenSvcWebhookEventDTO, m: WebhookVerificationMeta) => void | Promise<void>)
-        | undefined;
+      const rawHandler =
+        options.handlers && Object.prototype.hasOwnProperty.call(options.handlers, event.eventType)
+          ? options.handlers[event.eventType]
+          : undefined;
+      const handler =
+        typeof rawHandler === 'function'
+          ? (rawHandler as (evt: TokenSvcWebhookEventDTO, m: WebhookVerificationMeta) => void | Promise<void>)
+          : undefined;
       if (handler) {
         await handler(event, meta);
         handled = true;

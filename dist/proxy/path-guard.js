@@ -1,4 +1,6 @@
 const DEFAULT_BLOCKED_PREFIXES = ['/internal'];
+const INVALID_PATH_CHARS_RE = /[\\?#\x00-\x1f\x7f]/;
+const MAX_DECODE_ROUNDS = 5;
 /**
  * Pure POSIX-style path normalization so this module runs identically in Node
  * and Edge runtimes (no `node:path` import required).
@@ -20,11 +22,15 @@ function normalizePosixPath(input) {
     return isAbs ? `/${joined}` : joined || '/';
 }
 /**
- * Strips an optional mount prefix, decodes percent-encoding, normalizes dot
- * segments and repeated slashes, and blocks internal-only prefixes (default:
- * `/internal` and `/internal/*`) with 403.
+ * Strips an optional mount prefix, iteratively decodes percent-encoding,
+ * rejects smuggling characters (`\`, `?`, `#`, ASCII control chars),
+ * normalizes dot segments and repeated slashes, and blocks internal-only
+ * prefixes (default: `/internal` and `/internal/*`) case-insensitively with 403.
  */
 export function validateAndStripProxyPath(rawPathname, stripPrefix, blockedPrefixes = DEFAULT_BLOCKED_PREFIXES) {
+    if (INVALID_PATH_CHARS_RE.test(rawPathname)) {
+        return { ok: false, status: 400, message: 'invalid characters in proxy path' };
+    }
     let stripped = rawPathname;
     if (stripPrefix) {
         const normalizedPrefix = stripPrefix.replace(/\/+$/, '');
@@ -35,17 +41,40 @@ export function validateAndStripProxyPath(rawPathname, stripPrefix, blockedPrefi
     if (!stripped || !stripped.startsWith('/')) {
         stripped = stripped ? `/${stripped}` : '/';
     }
-    let decoded;
+    if (INVALID_PATH_CHARS_RE.test(stripped)) {
+        return { ok: false, status: 400, message: 'invalid characters in proxy path' };
+    }
+    let decoded = stripped;
+    for (let round = 0; round < MAX_DECODE_ROUNDS; round++) {
+        let next;
+        try {
+            next = decodeURIComponent(decoded);
+        }
+        catch {
+            return { ok: false, status: 400, message: 'malformed path encoding' };
+        }
+        if (next === decoded)
+            break;
+        decoded = next;
+    }
+    let checkDecoded;
     try {
-        decoded = decodeURIComponent(stripped);
+        checkDecoded = decodeURIComponent(decoded);
     }
     catch {
         return { ok: false, status: 400, message: 'malformed path encoding' };
     }
-    const normalized = normalizePosixPath(decoded);
+    if (checkDecoded !== decoded) {
+        return { ok: false, status: 400, message: 'excessive path encoding' };
+    }
+    if (INVALID_PATH_CHARS_RE.test(decoded)) {
+        return { ok: false, status: 400, message: 'invalid characters in proxy path' };
+    }
+    const normalized = normalizePosixPath(decoded.startsWith('/') ? decoded : `/${decoded}`);
+    const normalizedLower = normalized.toLowerCase();
     for (const rawBlocked of blockedPrefixes) {
-        const blocked = rawBlocked.replace(/\/+$/, '') || '/';
-        if (normalized === blocked || normalized.startsWith(`${blocked}/`)) {
+        const blocked = (rawBlocked.replace(/\/+$/, '') || '/').toLowerCase();
+        if (normalizedLower === blocked || normalizedLower.startsWith(`${blocked}/`)) {
             return { ok: false, status: 403, message: 'internal paths are not proxied' };
         }
     }

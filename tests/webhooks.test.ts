@@ -61,13 +61,19 @@ describe('verifyTokenSvcWebhook', () => {
     ).toEqual({ valid: false, reason: 'invalid signature' });
   });
 
-  it('supports legacy V1 fallback and can disable it', () => {
+  it('rejects legacy V1 by default and allows it only when allowLegacyV1 is true', () => {
     const sigV1 = sign(rawBody, secret);
     const headers = new Headers({
       'X-TokenSvc-Signature': sigV1,
       'X-TokenSvc-Event-Id': eventId,
     });
-    expect(verifyTokenSvcWebhook({ rawBody: Buffer.from(rawBody), secret, headers })).toEqual({
+    expect(verifyTokenSvcWebhook({ rawBody, secret, headers })).toEqual({
+      valid: false,
+      reason: 'missing v2 signature',
+    });
+    expect(
+      verifyTokenSvcWebhook({ rawBody: Buffer.from(rawBody), secret, headers, allowLegacyV1: true }),
+    ).toEqual({
       valid: true,
       version: 'v1',
       eventId,
@@ -121,10 +127,11 @@ describe('verifyTokenSvcWebhook', () => {
       verifyTokenSvcWebhook({
         rawBody: rawBody + '!',
         secret,
+        allowLegacyV1: true,
         headers: { 'X-TokenSvc-Signature': sign(rawBody, secret) },
       }),
     ).toEqual({ valid: false, reason: 'invalid signature' });
-    expect(verifyTokenSvcWebhook({ rawBody, secret, headers: {} })).toEqual({
+    expect(verifyTokenSvcWebhook({ rawBody, secret, allowLegacyV1: true, headers: {} })).toEqual({
       valid: false,
       reason: 'missing signature',
     });
@@ -309,5 +316,26 @@ describe('dual-secret rotation and createTokenSvcWebhookRouter', () => {
       },
     });
     expect(badPayload).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it('ignores prototype-chain properties when looking up event handlers', async () => {
+    const router = createTokenSvcWebhookRouter({
+      secret: newSecret,
+      handlers: {},
+    });
+    const protoBody = JSON.stringify({ eventType: 'toString' });
+    const res = await router.handle({
+      rawBody: protoBody,
+      nowSec: timestamp,
+      headers: {
+        'X-TokenSvc-Timestamp': String(timestamp),
+        'X-TokenSvc-Event-Id': 'evt_proto',
+        'X-TokenSvc-Signature-V2': sign(`v2.${timestamp}.evt_proto.${protoBody}`, newSecret),
+      },
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.handled).toBe(false);
+    }
   });
 });

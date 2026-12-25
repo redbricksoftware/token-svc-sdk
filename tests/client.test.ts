@@ -530,4 +530,41 @@ describe('TokenSvcClient', () => {
       expect((err as TokenSvcApiError).message).toBe('Bad Gateway');
     }
   });
+
+  it('does not retry deterministic 429 cap-exceeded errors, but retries generic 429', async () => {
+    const mockFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { statusCode: 429, code: 'METER_HARD_CAP_EXCEEDED', message: 'Hard cap exceeded' },
+          429,
+        ),
+      )
+      .mockResolvedValueOnce(jsonResponse({ message: 'rate limited' }, 429))
+      .mockResolvedValueOnce(jsonResponse({ id: 'ev-ok', replayed: false, meterSlug: 'api' }, 201));
+
+    const client = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_live_test',
+      maxRetries: 3,
+      retryBaseDelayMs: 1,
+      fetch: mockFetch,
+    });
+
+    await expect(
+      client.meters.record(
+        { meterSlug: 'api', occurredAt: '2026-12-25T00:00:00.000Z', quantity: '1', idempotencyKey: 'k1' },
+      ),
+    ).rejects.toMatchObject({ status: 429, code: 'METER_HARD_CAP_EXCEEDED' });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    const res = await client.meters.record({
+      meterSlug: 'api',
+      occurredAt: '2026-12-25T00:00:00.000Z',
+      quantity: '1',
+      idempotencyKey: 'k2',
+    });
+    expect(res).toMatchObject({ id: 'ev-ok' });
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
 });

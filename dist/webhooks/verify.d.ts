@@ -13,7 +13,7 @@ export interface VerifyTokenSvcWebhookInput {
     toleranceSec?: number;
     /** Override current Unix timestamp in seconds (useful for deterministic tests). */
     nowSec?: number;
-    /** Allow legacy V1 `<prefix>-Signature` fallback when V2 signature header is absent (default `true`). */
+    /** Allow legacy V1 `<prefix>-Signature` fallback when V2 signature header is absent (default `false`). */
     allowLegacyV1?: boolean;
 }
 export type VerifyTokenSvcWebhookResult = {

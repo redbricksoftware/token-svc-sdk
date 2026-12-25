@@ -36,7 +36,12 @@ export function createTokenSvcWebhookRouter(options) {
                 timestamp: verification.timestamp,
             };
             let handled = false;
-            const handler = options.handlers?.[event.eventType];
+            const rawHandler = options.handlers && Object.prototype.hasOwnProperty.call(options.handlers, event.eventType)
+                ? options.handlers[event.eventType]
+                : undefined;
+            const handler = typeof rawHandler === 'function'
+                ? rawHandler
+                : undefined;
             if (handler) {
                 await handler(event, meta);
                 handled = true;

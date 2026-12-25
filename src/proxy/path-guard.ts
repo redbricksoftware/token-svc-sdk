@@ -3,6 +3,8 @@ export type PathGuardResult =
   | { ok: false; status: 400 | 403; message: string };
 
 const DEFAULT_BLOCKED_PREFIXES = ['/internal'];
+const INVALID_PATH_CHARS_RE = /[\\?#\x00-\x1f\x7f]/;
+const MAX_DECODE_ROUNDS = 5;
 
 /**
  * Pure POSIX-style path normalization so this module runs identically in Node
@@ -24,15 +26,20 @@ function normalizePosixPath(input: string): string {
 }
 
 /**
- * Strips an optional mount prefix, decodes percent-encoding, normalizes dot
- * segments and repeated slashes, and blocks internal-only prefixes (default:
- * `/internal` and `/internal/*`) with 403.
+ * Strips an optional mount prefix, iteratively decodes percent-encoding,
+ * rejects smuggling characters (`\`, `?`, `#`, ASCII control chars),
+ * normalizes dot segments and repeated slashes, and blocks internal-only
+ * prefixes (default: `/internal` and `/internal/*`) case-insensitively with 403.
  */
 export function validateAndStripProxyPath(
   rawPathname: string,
   stripPrefix?: string,
   blockedPrefixes: readonly string[] = DEFAULT_BLOCKED_PREFIXES,
 ): PathGuardResult {
+  if (INVALID_PATH_CHARS_RE.test(rawPathname)) {
+    return { ok: false, status: 400, message: 'invalid characters in proxy path' };
+  }
+
   let stripped = rawPathname;
   if (stripPrefix) {
     const normalizedPrefix = stripPrefix.replace(/\/+$/, '');
@@ -44,17 +51,41 @@ export function validateAndStripProxyPath(
     stripped = stripped ? `/${stripped}` : '/';
   }
 
-  let decoded: string;
+  if (INVALID_PATH_CHARS_RE.test(stripped)) {
+    return { ok: false, status: 400, message: 'invalid characters in proxy path' };
+  }
+
+  let decoded = stripped;
+  for (let round = 0; round < MAX_DECODE_ROUNDS; round++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      return { ok: false, status: 400, message: 'malformed path encoding' };
+    }
+    if (next === decoded) break;
+    decoded = next;
+  }
+
+  let checkDecoded: string;
   try {
-    decoded = decodeURIComponent(stripped);
+    checkDecoded = decodeURIComponent(decoded);
   } catch {
     return { ok: false, status: 400, message: 'malformed path encoding' };
   }
+  if (checkDecoded !== decoded) {
+    return { ok: false, status: 400, message: 'excessive path encoding' };
+  }
 
-  const normalized = normalizePosixPath(decoded);
+  if (INVALID_PATH_CHARS_RE.test(decoded)) {
+    return { ok: false, status: 400, message: 'invalid characters in proxy path' };
+  }
+
+  const normalized = normalizePosixPath(decoded.startsWith('/') ? decoded : `/${decoded}`);
+  const normalizedLower = normalized.toLowerCase();
   for (const rawBlocked of blockedPrefixes) {
-    const blocked = rawBlocked.replace(/\/+$/, '') || '/';
-    if (normalized === blocked || normalized.startsWith(`${blocked}/`)) {
+    const blocked = (rawBlocked.replace(/\/+$/, '') || '/').toLowerCase();
+    if (normalizedLower === blocked || normalizedLower.startsWith(`${blocked}/`)) {
       return { ok: false, status: 403, message: 'internal paths are not proxied' };
     }
   }
@@ -79,6 +110,8 @@ export interface TokenSvcProxyBaseOptions {
   timeoutMs?: number;
   /** Timeout (ms) for streaming AI/MCP/CSV proxy routes (default 120_000). */
   streamTimeoutMs?: number;
+  /** Maximum request body size in bytes before returning 413 (default 5 MiB). */
+  maxBodyBytes?: number;
   /** Optional fetch implementation override (useful for tests). */
   fetch?: typeof globalThis.fetch;
 }

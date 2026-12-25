@@ -1,5 +1,10 @@
 import { toApiError } from './errors.js';
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+const NON_RETRYABLE_429_CODES = new Set([
+    'METER_HARD_CAP_EXCEEDED',
+    'CREDIT_LIMIT_EXCEEDED',
+    'HARD_CAP_EXCEEDED',
+]);
 const MAX_RETRY_DELAY_MS = 30_000;
 function parseRetryAfterMs(headerVal) {
     if (!headerVal)
@@ -517,6 +522,15 @@ export class TokenSvcClient {
             if (!res.ok) {
                 const isLast = attempt >= maxAttempts - 1;
                 if (!isLast && RETRYABLE_STATUSES.has(res.status)) {
+                    if (res.status === 429) {
+                        const errBody = await readResponseBody(res);
+                        const errCode = typeof errBody === 'object' && errBody !== null && typeof errBody.code === 'string'
+                            ? errBody.code
+                            : undefined;
+                        if (errCode && NON_RETRYABLE_429_CODES.has(errCode)) {
+                            throw toApiError(res.status, errBody, `token-svc returned HTTP ${res.status}`);
+                        }
+                    }
                     const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'));
                     const fallbackDelay = Math.min(this.retryBaseDelayMs * 2 ** attempt * (0.5 + Math.random() * 0.5), MAX_RETRY_DELAY_MS);
                     await sleep(retryAfter ?? fallbackDelay, opts.reqOpts?.signal);

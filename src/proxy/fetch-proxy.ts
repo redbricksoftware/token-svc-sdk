@@ -21,11 +21,60 @@ const SAFE_RESPONSE_HEADERS = [
   'x-accel-buffering',
 ] as const;
 
+const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024;
+
 function jsonError(status: number, message: string, extra?: Record<string, unknown>): Response {
   return new Response(JSON.stringify({ message, ...extra }), {
     status,
     headers: { 'Content-Type': 'application/json' },
   });
+}
+
+async function readRequestBodyBounded(
+  request: Request,
+  maxBodyBytes: number,
+): Promise<{ ok: true; body?: string } | { ok: false }> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader !== null && /^\d+$/.test(contentLengthHeader.trim())) {
+    if (Number(contentLengthHeader.trim()) > maxBodyBytes) {
+      return { ok: false };
+    }
+  }
+  if (request.body === null) {
+    const text = await request.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBodyBytes) {
+      return { ok: false };
+    }
+    return { ok: true, body: text === '' ? undefined : text };
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBodyBytes) {
+          await reader.cancel('payload-too-large').catch(() => undefined);
+          return { ok: false };
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (total === 0) return { ok: true, body: undefined };
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const text = new TextDecoder().decode(merged);
+  return { ok: true, body: text === '' ? undefined : text };
 }
 
 /**
@@ -43,6 +92,7 @@ export function createFetchProxyHandler(
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 15_000;
   const streamTimeoutMs = options.streamTimeoutMs ?? 120_000;
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
 
   return async function handleTokenSvcProxy(request: Request): Promise<Response> {
     const reqUrl = new URL(request.url);
@@ -93,8 +143,12 @@ export function createFetchProxyHandler(
     const hasBody = method === 'POST' || method === 'PUT' || method === 'PATCH';
     let body: BodyInit | undefined;
     if (hasBody) {
-      const text = await request.text();
-      if (text !== '') body = text;
+      const read = await readRequestBodyBounded(request, maxBodyBytes);
+      if (!read.ok) {
+        cleanupAbort();
+        return jsonError(413, 'request body too large');
+      }
+      body = read.body;
     }
 
     let upstream: Response;
@@ -103,6 +157,7 @@ export function createFetchProxyHandler(
         method,
         headers: upstreamHeaders,
         body,
+        redirect: 'manual',
         signal: timeoutCtrl.signal,
       });
     } catch {

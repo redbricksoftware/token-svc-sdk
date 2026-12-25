@@ -35,7 +35,7 @@ function verifyWithSingleSecret(input, secret) {
     const prefix = input.headerPrefix?.trim() || 'X-TokenSvc';
     const toleranceSec = input.toleranceSec ?? 300;
     const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000);
-    const allowLegacyV1 = input.allowLegacyV1 ?? true;
+    const allowLegacyV1 = input.allowLegacyV1 ?? false;
     const sigV2 = getHeader(input.headers, `${prefix}-Signature-V2`)?.trim();
     const tsRaw = getHeader(input.headers, `${prefix}-Timestamp`)?.trim();
     const eventId = getHeader(input.headers, `${prefix}-Event-Id`)?.trim() || null;
