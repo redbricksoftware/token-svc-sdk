@@ -8,7 +8,7 @@ Zero-dependency TypeScript SDK, pure wire types/enums, streaming reverse-proxy h
   - `@redbricksoftware/token-svc-sdk` — pure TS wire types, enums, `TokenSvcApiError`, native-`fetch` `TokenSvcClient` (`createTokenSvcClient`), and `verifyTokenSvcWebhook`.
   - `@redbricksoftware/token-svc-sdk/types` — pure types & enums only (zero runtime client code, safe for browser bundles like `@redbricksoftware/token-svc-ui`).
   - `@redbricksoftware/token-svc-sdk/proxy` — drop-in authenticated streaming reverse-proxy handlers for both Web Fetch (`Request => Response`) and Node.js (`IncomingMessage/ServerResponse`) with segment-safe `stripPrefix`.
-  - `@redbricksoftware/token-svc-sdk/webhooks` — `verifyTokenSvcWebhook` for V2 (timestamped replay-safe) and optional legacy V1 constant-time double-HMAC SHA-256 verification.
+  - `@redbricksoftware/token-svc-sdk/webhooks` — `verifyTokenSvcWebhook` (V2 timestamped replay-safe + optional legacy V1 constant-time double-HMAC SHA-256 verification) and `parseTokenSvcWebhookEvent` (typed discriminated union parser for credit, meter, and test events).
 
 ## Companion Repositories
 
@@ -158,7 +158,7 @@ const csv = await client.billingTargets.downloadSubmissionCsv(submission.id);
 ### Webhook Signature Verification
 
 ```ts
-import { verifyTokenSvcWebhook } from '@redbricksoftware/token-svc-sdk/webhooks';
+import { parseTokenSvcWebhookEvent, verifyTokenSvcWebhook } from '@redbricksoftware/token-svc-sdk/webhooks';
 
 const result = verifyTokenSvcWebhook({
   rawBody, // exact raw UTF-8 string or Buffer (do NOT re-stringify parsed JSON)
@@ -170,6 +170,10 @@ const result = verifyTokenSvcWebhook({
 });
 if (!result.valid) {
   throw new Error(`Invalid webhook signature: ${result.reason}`);
+}
+const event = parseTokenSvcWebhookEvent(rawBody);
+if (event.eventType === 'meter.hard_cap_reached') {
+  console.log(event.meterSlug, event.usedDecimal, event.limitDecimal);
 }
 ```
 

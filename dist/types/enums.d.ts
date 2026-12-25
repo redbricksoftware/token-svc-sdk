@@ -118,3 +118,21 @@ export declare enum MappingTransformENUM {
     STRING = "STRING",
     NUMBER = "NUMBER"
 }
+export declare enum WebhookEventTypeENUM {
+    CREDIT_THRESHOLD_REACHED = "credit.threshold_reached",
+    CREDIT_SOFT_CAP_REACHED = "credit.soft_cap_reached",
+    CREDIT_HARD_CAP_REACHED = "credit.hard_cap_reached",
+    CREDIT_VELOCITY_CUTOFF_REACHED = "credit.velocity_cutoff_reached",
+    CREDIT_OVERAGE_STARTED = "credit.overage_started",
+    CREDIT_OVERAGE_CAP_REACHED = "credit.overage_cap_reached",
+    CREDIT_OVERAGE_CLOSED = "credit.overage_closed",
+    METER_THRESHOLD_REACHED = "meter.threshold_reached",
+    METER_SOFT_CAP_REACHED = "meter.soft_cap_reached",
+    METER_HARD_CAP_REACHED = "meter.hard_cap_reached",
+    WEBHOOK_TEST = "webhook.test"
+}
+export declare enum WebhookDeliveryStatusENUM {
+    DELIVERED = "DELIVERED",
+    FAILED = "FAILED",
+    SKIPPED = "SKIPPED"
+}

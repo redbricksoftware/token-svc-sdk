@@ -139,3 +139,23 @@ export var MappingTransformENUM;
     MappingTransformENUM["STRING"] = "STRING";
     MappingTransformENUM["NUMBER"] = "NUMBER";
 })(MappingTransformENUM || (MappingTransformENUM = {}));
+export var WebhookEventTypeENUM;
+(function (WebhookEventTypeENUM) {
+    WebhookEventTypeENUM["CREDIT_THRESHOLD_REACHED"] = "credit.threshold_reached";
+    WebhookEventTypeENUM["CREDIT_SOFT_CAP_REACHED"] = "credit.soft_cap_reached";
+    WebhookEventTypeENUM["CREDIT_HARD_CAP_REACHED"] = "credit.hard_cap_reached";
+    WebhookEventTypeENUM["CREDIT_VELOCITY_CUTOFF_REACHED"] = "credit.velocity_cutoff_reached";
+    WebhookEventTypeENUM["CREDIT_OVERAGE_STARTED"] = "credit.overage_started";
+    WebhookEventTypeENUM["CREDIT_OVERAGE_CAP_REACHED"] = "credit.overage_cap_reached";
+    WebhookEventTypeENUM["CREDIT_OVERAGE_CLOSED"] = "credit.overage_closed";
+    WebhookEventTypeENUM["METER_THRESHOLD_REACHED"] = "meter.threshold_reached";
+    WebhookEventTypeENUM["METER_SOFT_CAP_REACHED"] = "meter.soft_cap_reached";
+    WebhookEventTypeENUM["METER_HARD_CAP_REACHED"] = "meter.hard_cap_reached";
+    WebhookEventTypeENUM["WEBHOOK_TEST"] = "webhook.test";
+})(WebhookEventTypeENUM || (WebhookEventTypeENUM = {}));
+export var WebhookDeliveryStatusENUM;
+(function (WebhookDeliveryStatusENUM) {
+    WebhookDeliveryStatusENUM["DELIVERED"] = "DELIVERED";
+    WebhookDeliveryStatusENUM["FAILED"] = "FAILED";
+    WebhookDeliveryStatusENUM["SKIPPED"] = "SKIPPED";
+})(WebhookDeliveryStatusENUM || (WebhookDeliveryStatusENUM = {}));

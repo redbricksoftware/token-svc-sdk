@@ -77,3 +77,15 @@ export function verifyTokenSvcWebhook(input) {
     const parsedTs = tsRaw && /^\d+$/.test(tsRaw) && Number.isSafeInteger(Number(tsRaw)) ? Number(tsRaw) : null;
     return { valid: true, version: 'v1', eventId, timestamp: parsedTs };
 }
+/**
+ * Parses a verified raw webhook body into a typed `TokenSvcWebhookEventDTO`
+ * discriminated union keyed by `eventType`.
+ */
+export function parseTokenSvcWebhookEvent(rawBody) {
+    const text = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : rawBody;
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.eventType !== 'string') {
+        throw new Error('Invalid token-svc webhook payload: missing string eventType');
+    }
+    return parsed;
+}

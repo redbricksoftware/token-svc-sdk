@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import { createHmac } from 'node:crypto';
-import { verifyTokenSvcWebhook } from '../src/webhooks/index.js';
+import { parseTokenSvcWebhookEvent, verifyTokenSvcWebhook } from '../src/webhooks/index.js';
+import { MeterCapWindowENUM, WebhookEventTypeENUM } from '../src/types/enums.js';
 
 function sign(payload: string, secret: string): string {
   return `sha256=${createHmac('sha256', secret).update(payload, 'utf8').digest('hex')}`;
@@ -123,5 +124,61 @@ describe('verifyTokenSvcWebhook', () => {
       valid: false,
       reason: 'missing signature',
     });
+  });
+});
+
+describe('parseTokenSvcWebhookEvent', () => {
+  it('parses and narrows credit, meter, and test webhook payloads', () => {
+    const creditEv = parseTokenSvcWebhookEvent(
+      JSON.stringify({
+        eventType: WebhookEventTypeENUM.CREDIT_THRESHOLD_REACHED,
+        occurredAt: '2026-12-25T00:00:00.000Z',
+        orgId: 'org-1',
+        periodKey: '2026-12',
+        thresholdKind: 'PCT_75',
+        spentCredits: '750',
+        allotmentCredits: '1000',
+        percent: 75,
+      }),
+    );
+    expect(creditEv.eventType).toBe(WebhookEventTypeENUM.CREDIT_THRESHOLD_REACHED);
+    if (creditEv.eventType === WebhookEventTypeENUM.CREDIT_THRESHOLD_REACHED) {
+      expect(creditEv.percent).toBe(75);
+    }
+
+    const meterEv = parseTokenSvcWebhookEvent(
+      Buffer.from(
+        JSON.stringify({
+          eventType: WebhookEventTypeENUM.METER_HARD_CAP_REACHED,
+          occurredAt: '2026-12-25T00:00:00.000Z',
+          orgId: 'org-1',
+          capId: 'cap-1',
+          meterSlug: 'seats',
+          window: MeterCapWindowENUM.MONTH,
+          windowKey: '2026-12',
+          thresholdKind: 'HARD_CAP',
+          usedMicro: '10000000',
+          limitMicro: '10000000',
+          usedDecimal: '10',
+          limitDecimal: '10',
+        }),
+      ),
+    );
+    expect(meterEv.eventType).toBe(WebhookEventTypeENUM.METER_HARD_CAP_REACHED);
+    if (meterEv.eventType === WebhookEventTypeENUM.METER_HARD_CAP_REACHED) {
+      expect(meterEv.meterSlug).toBe('seats');
+    }
+
+    const testEv = parseTokenSvcWebhookEvent(
+      JSON.stringify({
+        eventType: WebhookEventTypeENUM.WEBHOOK_TEST,
+        occurredAt: '2026-12-25T00:00:00.000Z',
+        orgId: 'org-1',
+        message: 'hello',
+      }),
+    );
+    expect(testEv.eventType).toBe(WebhookEventTypeENUM.WEBHOOK_TEST);
+
+    expect(() => parseTokenSvcWebhookEvent('{"foo":"bar"}')).toThrow(/missing string eventType/);
   });
 });

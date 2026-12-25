@@ -43,6 +43,7 @@ import type {
   ListCreditRateCardsParams,
   ListMeterEventsParams,
   ListModelCapabilitiesParams,
+  ListWebhookDeliveriesParams,
   ListPublicModelsParams,
   ListUsageParams,
   LlmRowDTO,
@@ -85,6 +86,8 @@ import type {
   SignedDownloadUrlDTO,
   SimulateMeterRateRequestDTO,
   SimulateMeterRateResponseDTO,
+  TestWebhookRequestDTO,
+  TestWebhookResponseDTO,
   TriggerBillingExportDTO,
   TriggerBillingSubmissionDTO,
   UpdateBillingTargetDTO,
@@ -101,6 +104,7 @@ import type {
   UsageEventRowDTO,
   UsageRollupsParams,
   VoidMeterEventDTO,
+  WebhookDeliveryRowDTO,
 } from '../types/dtos.js';
 import { toApiError } from './errors.js';
 
@@ -235,6 +239,9 @@ export class TokenSvcClient {
     update: (id: string, dto: UpdateOrgDTO, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
     getWebhooks: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<OrgWebhooksDTO>;
     updateWebhooks: (orgId: string, dto: UpdateOrgWebhooksDTO, opts?: TokenSvcRequestOptions) => Promise<OrgWebhooksDTO>;
+    listWebhookDeliveries: (orgId: string, params?: ListWebhookDeliveriesParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<WebhookDeliveryRowDTO>>;
+    replayWebhookDelivery: (orgId: string, deliveryId: string, opts?: TokenSvcRequestOptions) => Promise<WebhookDeliveryRowDTO>;
+    testWebhook: (orgId: string, dto?: TestWebhookRequestDTO, opts?: TokenSvcRequestOptions) => Promise<TestWebhookResponseDTO>;
     listUsage: (orgId: string, params?: ListUsageParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<UsageEventRowDTO>>;
   };
 
@@ -390,6 +397,34 @@ export class TokenSvcClient {
           body: dto,
           reqOpts: opts,
         }),
+      listWebhookDeliveries: (orgId, params, opts) =>
+        this.request<PageResultDTO<WebhookDeliveryRowDTO>>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks/deliveries`,
+          {
+            query: params
+              ? {
+                  limit: params.limit !== undefined ? String(params.limit) : undefined,
+                  cursor: params.cursor,
+                  eventType: params.eventType,
+                  status: params.status,
+                }
+              : undefined,
+            reqOpts: opts,
+          },
+        ),
+      replayWebhookDelivery: (orgId, deliveryId, opts) =>
+        this.request<WebhookDeliveryRowDTO>(
+          'POST',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks/deliveries/${encodeURIComponent(deliveryId)}/replay`,
+          { reqOpts: opts },
+        ),
+      testWebhook: (orgId, dto, opts) =>
+        this.request<TestWebhookResponseDTO>(
+          'POST',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks/test`,
+          { body: dto ?? {}, reqOpts: opts },
+        ),
       listUsage: (orgId, params, opts) =>
         this.request<PageResultDTO<UsageEventRowDTO>>(
           'GET',

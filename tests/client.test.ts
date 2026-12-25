@@ -394,6 +394,36 @@ describe('TokenSvcClient', () => {
     expect((postIdemFetch.mock.calls[0][1]?.headers as Record<string, string>)['Idempotency-Key']).toBe('idem-hdr-1');
   });
 
+  it('supports webhook deliveries list, replay, and test ping endpoints', async () => {
+    const mockFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ items: [{ id: 'del-1', status: 'DELIVERED' }], nextCursor: null }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'del-1', status: 'DELIVERED', attempts: 2 }))
+      .mockResolvedValueOnce(jsonResponse({ delivered: true, delivery: { id: 'del-2', status: 'DELIVERED' } }));
+
+    const client = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      adminKey: 'tok_admin_test',
+      fetch: mockFetch,
+    });
+
+    await client.orgs.listWebhookDeliveries('org-1', { limit: 10, cursor: 'c1' });
+    expect(String(mockFetch.mock.calls[0][0])).toContain(
+      '/v1/admin/organizations/org-1/webhooks/deliveries?limit=10&cursor=c1',
+    );
+
+    await client.orgs.replayWebhookDelivery('org-1', 'del-1');
+    expect(String(mockFetch.mock.calls[1][0])).toBe(
+      'http://token-svc:3001/v1/admin/organizations/org-1/webhooks/deliveries/del-1/replay',
+    );
+
+    const ping = await client.orgs.testWebhook('org-1', { message: 'ping' });
+    expect(ping.delivered).toBe(true);
+    expect(String(mockFetch.mock.calls[2][0])).toBe(
+      'http://token-svc:3001/v1/admin/organizations/org-1/webhooks/test',
+    );
+  });
+
   it('throws TokenSvcApiError on non-2xx responses', async () => {
     const mockFetch = jest.fn<typeof fetch>().mockResolvedValue(
       jsonResponse({ message: ['bad field'], code: 'VALIDATION_ERROR', field: 'name' }, 422),

@@ -125,6 +125,19 @@ export class TokenSvcClient {
                 body: dto,
                 reqOpts: opts,
             }),
+            listWebhookDeliveries: (orgId, params, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks/deliveries`, {
+                query: params
+                    ? {
+                        limit: params.limit !== undefined ? String(params.limit) : undefined,
+                        cursor: params.cursor,
+                        eventType: params.eventType,
+                        status: params.status,
+                    }
+                    : undefined,
+                reqOpts: opts,
+            }),
+            replayWebhookDelivery: (orgId, deliveryId, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks/deliveries/${encodeURIComponent(deliveryId)}/replay`, { reqOpts: opts }),
+            testWebhook: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks/test`, { body: dto ?? {}, reqOpts: opts }),
             listUsage: (orgId, params, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/usage`, {
                 query: params
                     ? {

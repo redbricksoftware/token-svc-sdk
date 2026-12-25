@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { TokenSvcWebhookEventDTO } from '../types/dtos.js';
 
 export type WebhookHeadersInput = Headers | Record<string, string | string[] | undefined>;
 
@@ -110,4 +111,17 @@ export function verifyTokenSvcWebhook(input: VerifyTokenSvcWebhookInput): Verify
 
   const parsedTs = tsRaw && /^\d+$/.test(tsRaw) && Number.isSafeInteger(Number(tsRaw)) ? Number(tsRaw) : null;
   return { valid: true, version: 'v1', eventId, timestamp: parsedTs };
+}
+
+/**
+ * Parses a verified raw webhook body into a typed `TokenSvcWebhookEventDTO`
+ * discriminated union keyed by `eventType`.
+ */
+export function parseTokenSvcWebhookEvent(rawBody: string | Buffer): TokenSvcWebhookEventDTO {
+  const text = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : rawBody;
+  const parsed: unknown = JSON.parse(text);
+  if (!parsed || typeof parsed !== 'object' || typeof (parsed as { eventType?: unknown }).eventType !== 'string') {
+    throw new Error('Invalid token-svc webhook payload: missing string eventType');
+  }
+  return parsed as TokenSvcWebhookEventDTO;
 }

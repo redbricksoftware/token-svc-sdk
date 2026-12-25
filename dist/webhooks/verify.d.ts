@@ -1,3 +1,4 @@
+import type { TokenSvcWebhookEventDTO } from '../types/dtos.js';
 export type WebhookHeadersInput = Headers | Record<string, string | string[] | undefined>;
 export interface VerifyTokenSvcWebhookInput {
     /** Exact raw UTF-8 body string or Buffer received on the wire (do NOT re-stringify parsed JSON). */
@@ -33,3 +34,8 @@ export type VerifyTokenSvcWebhookResult = {
  * with `timingSafeEqual` to avoid length-dependent timing leaks.
  */
 export declare function verifyTokenSvcWebhook(input: VerifyTokenSvcWebhookInput): VerifyTokenSvcWebhookResult;
+/**
+ * Parses a verified raw webhook body into a typed `TokenSvcWebhookEventDTO`
+ * discriminated union keyed by `eventType`.
+ */
+export declare function parseTokenSvcWebhookEvent(rawBody: string | Buffer): TokenSvcWebhookEventDTO;

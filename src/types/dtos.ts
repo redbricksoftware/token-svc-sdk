@@ -19,6 +19,8 @@ import type {
   TokenApiKeyScopeENUM,
   TokenBillingExportStatusENUM,
   TokenBudgetBlockerENUM,
+  WebhookDeliveryStatusENUM,
+  WebhookEventTypeENUM,
 } from './enums.js';
 
 // --- Common / Pagination / Health ---
@@ -99,6 +101,7 @@ export interface ApiKeyRowDTO {
 export interface UpdateOrgWebhooksDTO {
   alertWebhookUrl?: string | null;
   alertWebhookSecret?: string | null;
+  alertEventFilter?: WebhookEventTypeENUM[] | null;
   billingWebhookUrl?: string | null;
   billingWebhookSecret?: string | null;
   emailRecipients?: string[];
@@ -109,10 +112,93 @@ export interface OrgWebhooksDTO {
   orgId: string;
   alertWebhookUrl: string | null;
   alertWebhookConfigured: boolean;
+  alertEventFilter?: WebhookEventTypeENUM[] | null;
   billingWebhookUrl: string | null;
   billingWebhookConfigured: boolean;
   emailRecipients: string[];
   billingExportDayOfMonth: number;
+}
+
+export interface CreditAlertWebhookEventDTO {
+  eventType:
+    | WebhookEventTypeENUM.CREDIT_THRESHOLD_REACHED
+    | WebhookEventTypeENUM.CREDIT_SOFT_CAP_REACHED
+    | WebhookEventTypeENUM.CREDIT_HARD_CAP_REACHED
+    | WebhookEventTypeENUM.CREDIT_VELOCITY_CUTOFF_REACHED
+    | WebhookEventTypeENUM.CREDIT_OVERAGE_STARTED
+    | WebhookEventTypeENUM.CREDIT_OVERAGE_CAP_REACHED
+    | WebhookEventTypeENUM.CREDIT_OVERAGE_CLOSED;
+  occurredAt: string;
+  orgId: string;
+  periodKey: string;
+  thresholdKind: string;
+  spentCredits: string;
+  allotmentCredits: string;
+  percent?: number;
+  window?: 'DAY' | 'WEEK' | 'PERIOD';
+}
+
+export interface MeterAlertWebhookEventDTO {
+  eventType:
+    | WebhookEventTypeENUM.METER_THRESHOLD_REACHED
+    | WebhookEventTypeENUM.METER_SOFT_CAP_REACHED
+    | WebhookEventTypeENUM.METER_HARD_CAP_REACHED;
+  occurredAt: string;
+  orgId: string;
+  capId: string;
+  meterSlug: string;
+  window: MeterCapWindowENUM;
+  windowKey: string;
+  thresholdKind: string;
+  dimensionKey?: string | null;
+  dimensionValue?: string | null;
+  usedMicro: string;
+  limitMicro: string;
+  usedDecimal: string;
+  limitDecimal: string;
+  percent?: number;
+}
+
+export interface TestWebhookEventDTO {
+  eventType: WebhookEventTypeENUM.WEBHOOK_TEST;
+  occurredAt: string;
+  orgId: string;
+  message: string;
+}
+
+export type TokenSvcWebhookEventDTO =
+  | CreditAlertWebhookEventDTO
+  | MeterAlertWebhookEventDTO
+  | TestWebhookEventDTO;
+
+export interface WebhookDeliveryRowDTO {
+  id: string;
+  orgId: string;
+  eventId: string;
+  eventType: WebhookEventTypeENUM | string;
+  url: string;
+  status: WebhookDeliveryStatusENUM;
+  httpStatus: number | null;
+  latencyMs: number | null;
+  attempts: number;
+  errorMessage: string | null;
+  payload: Record<string, unknown>;
+  deliveredAt: string | null;
+  createdAt: string;
+}
+
+export interface ListWebhookDeliveriesParams extends CursorPageParams {
+  eventType?: WebhookEventTypeENUM;
+  status?: WebhookDeliveryStatusENUM;
+}
+
+export interface TestWebhookRequestDTO {
+  message?: string;
+}
+
+export interface TestWebhookResponseDTO {
+  delivered: boolean;
+  delivery: WebhookDeliveryRowDTO;
 }
 
 // --- Catalog: LLMs, Models, Prices ---
@@ -942,6 +1028,8 @@ export interface MeterEventResponseDTO {
   quantityDecimal: string;
   ratedCostMicroCents: string | null;
   ratedCreditsMicro: string | null;
+  capWarnings?: CreditCapWarningDTO[];
+  hardCapExceeded?: boolean;
 }
 
 export type BatchMeterEventItemResultDTO =
@@ -1031,6 +1119,8 @@ export interface OrgMeterCapDTO {
   dimensionValue: string | null;
   softCapMicro: string | null;
   hardCapMicro: string | null;
+  thresholdPercents?: number[];
+  enforceHardCap?: boolean;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -1043,11 +1133,15 @@ export interface CreateOrgMeterCapDTO {
   dimensionValue?: string | null;
   softCap?: string | null;
   hardCap?: string | null;
+  thresholdPercents?: number[];
+  enforceHardCap?: boolean;
 }
 
 export interface UpdateOrgMeterCapDTO {
   softCap?: string | null;
   hardCap?: string | null;
+  thresholdPercents?: number[];
+  enforceHardCap?: boolean;
   isActive?: boolean;
 }
 

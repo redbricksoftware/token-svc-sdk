@@ -9,14 +9,14 @@
 | `@redbricksoftware/token-svc-sdk` | All types, enums, `TokenSvcApiError`, `TokenSvcClient`, `createTokenSvcClient`, `verifyTokenSvcWebhook` | Node 20+, Bun, Deno, Edge |
 | `@redbricksoftware/token-svc-sdk/types` | Pure TypeScript interfaces & runtime enums only (zero HTTP/client code) | Browsers (`token-svc-ui`), shared libs |
 | `@redbricksoftware/token-svc-sdk/proxy` | `createFetchProxyHandler`, `createNodeProxyHandler`, `validateAndStripProxyPath` | Node / Express / Nest / Next.js / Edge |
-| `@redbricksoftware/token-svc-sdk/webhooks` | `verifyTokenSvcWebhook` (V2 timestamped replay-safe + optional legacy V1 constant-time double-HMAC) | Node 20+ (uses `node:crypto`) |
+| `@redbricksoftware/token-svc-sdk/webhooks` | `verifyTokenSvcWebhook` + `parseTokenSvcWebhookEvent` (V2 replay-safe + optional legacy V1 constant-time double-HMAC, typed event union) | Node 20+ (uses `node:crypto`) |
 
 ## Client Namespaces (`createTokenSvcClient`)
 
 | Namespace | Capabilities |
 | --- | --- |
 | `health` | `healthz`, `readyz` (unauthenticated) |
-| `orgs` | Org CRUD, pagination, metering config |
+| `orgs` | Org CRUD, pagination, webhooks config (`alertEventFilter`), `listWebhookDeliveries`, `replayWebhookDelivery`, `testWebhook` |
 | `apiKeys` | Create, list, revoke org API keys |
 | `catalog` | LLMs, models, price history, set model prices |
 | `usage` | `record`, `recordBatch`, `recordAdmin`, `recordAdminBatch`, rollups, breakdown, cross-org summary |
