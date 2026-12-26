@@ -567,4 +567,29 @@ describe('TokenSvcClient', () => {
     expect(res).toMatchObject({ id: 'ev-ok' });
     expect(mockFetch).toHaveBeenCalledTimes(3);
   });
+
+  it('sends exports.trigger period in query string, types catalog.listCapabilities as object, and uses redirect: manual', async () => {
+    const mockFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ id: 'exp-1', status: 'PENDING' }))
+      .mockResolvedValueOnce(jsonResponse({ provider: 'openai', modelSlug: 'gpt-4o', supportsVision: true }));
+
+    const client = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      adminKey: 'tok_admin_test',
+      fetch: mockFetch,
+    });
+
+    await client.exports.trigger('org-1', { period: '2026-12' });
+    const [triggerUrl, triggerInit] = mockFetch.mock.calls[0];
+    expect(String(triggerUrl)).toBe(
+      'http://token-svc:3001/v1/admin/organizations/org-1/billing-export/run?period=2026-12',
+    );
+    expect(triggerInit?.body).toBeUndefined();
+    expect(triggerInit?.redirect).toBe('manual');
+
+    const cap = await client.catalog.listCapabilities({ provider: 'openai', modelSlug: 'gpt-4o' });
+    expect(cap).toMatchObject({ provider: 'openai', modelSlug: 'gpt-4o' });
+    expect(mockFetch.mock.calls[1][1]?.redirect).toBe('manual');
+  });
 });

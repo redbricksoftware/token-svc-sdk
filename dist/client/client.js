@@ -1,6 +1,6 @@
-import { toApiError } from './errors.js';
+import { TokenSvcApiError, toApiError } from './errors.js';
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
-const NON_RETRYABLE_429_CODES = new Set([
+export const NON_RETRYABLE_429_CODES = new Set([
     'METER_HARD_CAP_EXCEEDED',
     'CREDIT_LIMIT_EXCEEDED',
     'HARD_CAP_EXCEEDED',
@@ -299,7 +299,7 @@ export class TokenSvcClient {
                     : undefined,
                 reqOpts: opts,
             }),
-            trigger: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/billing-export/run`, { body: dto, reqOpts: opts }),
+            trigger: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/billing-export/run`, { query: { period: dto.period }, reqOpts: opts }),
             createSignedDownloadUrl: (orgId, exportId, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/exports/${encodeURIComponent(exportId)}/signed-url`, { reqOpts: opts }),
         };
         this.meters = {
@@ -496,20 +496,50 @@ export class TokenSvcClient {
         const maxAttempts = canRetry ? this.maxRetries + 1 : 1;
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
             const { signal, cleanup } = combineSignals(opts.reqOpts?.signal, timeoutMs);
-            let res;
             try {
-                res = await this.fetchImpl(url, {
+                const res = await this.fetchImpl(url, {
                     method,
                     headers,
                     body: bodyStr,
+                    redirect: 'manual',
                     signal,
                 });
+                if (!res.ok) {
+                    const isLast = attempt >= maxAttempts - 1;
+                    if (!isLast && RETRYABLE_STATUSES.has(res.status)) {
+                        if (res.status === 429) {
+                            const errBody = await readResponseBody(res);
+                            const errCode = typeof errBody === 'object' && errBody !== null && typeof errBody.code === 'string'
+                                ? errBody.code
+                                : undefined;
+                            if (errCode && NON_RETRYABLE_429_CODES.has(errCode)) {
+                                throw toApiError(res.status, errBody, `token-svc returned HTTP ${res.status}`);
+                            }
+                        }
+                        else {
+                            void res.body?.cancel().catch(() => undefined);
+                        }
+                        const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'));
+                        const fallbackDelay = Math.min(this.retryBaseDelayMs * 2 ** attempt * (0.5 + Math.random() * 0.5), MAX_RETRY_DELAY_MS);
+                        cleanup();
+                        await sleep(retryAfter ?? fallbackDelay, opts.reqOpts?.signal);
+                        continue;
+                    }
+                    const errBody = await readResponseBody(res);
+                    throw toApiError(res.status, errBody, `token-svc returned HTTP ${res.status}`);
+                }
+                if (res.status === 204)
+                    return '';
+                return await res.text();
             }
             catch (err) {
-                cleanup();
+                if (err instanceof TokenSvcApiError) {
+                    throw err;
+                }
                 const isLast = attempt >= maxAttempts - 1;
                 const isNetworkError = err instanceof TypeError;
                 if (!isLast && isNetworkError && !opts.reqOpts?.signal?.aborted) {
+                    cleanup();
                     const delay = Math.min(this.retryBaseDelayMs * 2 ** attempt * (0.5 + Math.random() * 0.5), MAX_RETRY_DELAY_MS);
                     await sleep(delay, opts.reqOpts?.signal);
                     continue;
@@ -519,29 +549,6 @@ export class TokenSvcClient {
             finally {
                 cleanup();
             }
-            if (!res.ok) {
-                const isLast = attempt >= maxAttempts - 1;
-                if (!isLast && RETRYABLE_STATUSES.has(res.status)) {
-                    if (res.status === 429) {
-                        const errBody = await readResponseBody(res);
-                        const errCode = typeof errBody === 'object' && errBody !== null && typeof errBody.code === 'string'
-                            ? errBody.code
-                            : undefined;
-                        if (errCode && NON_RETRYABLE_429_CODES.has(errCode)) {
-                            throw toApiError(res.status, errBody, `token-svc returned HTTP ${res.status}`);
-                        }
-                    }
-                    const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'));
-                    const fallbackDelay = Math.min(this.retryBaseDelayMs * 2 ** attempt * (0.5 + Math.random() * 0.5), MAX_RETRY_DELAY_MS);
-                    await sleep(retryAfter ?? fallbackDelay, opts.reqOpts?.signal);
-                    continue;
-                }
-                const errBody = await readResponseBody(res);
-                throw toApiError(res.status, errBody, `token-svc returned HTTP ${res.status}`);
-            }
-            if (res.status === 204)
-                return '';
-            return res.text();
         }
         throw new Error('token-svc request exhausted retry loop unexpectedly');
     }

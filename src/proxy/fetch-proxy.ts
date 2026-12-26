@@ -15,6 +15,7 @@ const SAFE_RESPONSE_HEADERS = [
   'content-disposition',
   'location',
   'x-request-id',
+  'x-content-type-options',
   'retry-after',
   'x-vercel-ai-ui-message-stream',
   'cache-control',
@@ -172,6 +173,8 @@ export function createFetchProxyHandler(
     }
 
     if (upstream.status >= 500) {
+      cleanupAbort();
+      void upstream.body?.cancel().catch(() => undefined);
       return upstream.status === 503
         ? jsonError(503, 'token-svc is temporarily unavailable', { upstreamStatus: 503 })
         : jsonError(502, `token-svc returned ${upstream.status}`, { upstreamStatus: upstream.status });

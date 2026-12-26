@@ -518,4 +518,69 @@ describe('createNodeProxyHandler', () => {
     expect(mockRes.getStatus()).toBe(413);
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
+
+  it('blocks %2F-encoded mount prefix bypass, cancels streaming 5xx bodies, and forwards nosniff', async () => {
+    expect(validateAndStripProxyPath('/admin%2Ftoken-svc/internal/secret', '/admin/token-svc')).toEqual({
+      ok: false,
+      status: 403,
+      message: 'internal paths are not proxied',
+    });
+
+    const cancelSpy = jest.fn(async () => undefined);
+    const mockFetch = jest.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(new ReadableStream({ cancel: cancelSpy }), { status: 502 }))
+      .mockResolvedValueOnce(
+        new Response('{}', {
+          status: 200,
+          headers: { 'x-content-type-options': 'nosniff' },
+        }),
+      );
+
+    const fetchHandler = createFetchProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      fetch: mockFetch,
+    });
+    const streamErr = await fetchHandler(new Request('http://app.local/v1/admin/ai/chat', { method: 'POST', body: '{}' }));
+    expect(streamErr.status).toBe(502);
+    expect(cancelSpy).toHaveBeenCalled();
+
+    const okRes = await fetchHandler(new Request('http://app.local/v1/catalog/llms'));
+    expect(okRes.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('rejects malformed URLs in node proxy with 400 and cancels streaming 5xx body', async () => {
+    const cancelSpy = jest.fn(async () => undefined);
+    const mockFetch = jest.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(new ReadableStream({ cancel: cancelSpy }), { status: 503 }),
+    );
+    const nodeHandler = createNodeProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      fetch: mockFetch,
+    });
+
+    const badRes = createMockNodeResponse();
+    await nodeHandler(
+      Object.assign(Readable.from([]), {
+        method: 'GET',
+        originalUrl: 'http://[invalid',
+        headers: {},
+      }) as unknown as NodeProxyRequest,
+      badRes.res,
+    );
+    expect(badRes.getStatus()).toBe(400);
+
+    const errRes = createMockNodeResponse();
+    await nodeHandler(
+      Object.assign(Readable.from([]), {
+        method: 'POST',
+        originalUrl: '/v1/admin/ai/chat',
+        headers: {},
+      }) as unknown as NodeProxyRequest,
+      errRes.res,
+    );
+    expect(errRes.getStatus()).toBe(503);
+    expect(cancelSpy).toHaveBeenCalled();
+  });
 });

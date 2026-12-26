@@ -30,6 +30,7 @@ export interface TokenSvcClientOptions {
     /** Optional fetch implementation override (useful for tests/custom agents). */
     fetch?: typeof globalThis.fetch;
 }
+export declare const NON_RETRYABLE_429_CODES: ReadonlySet<string>;
 export declare class TokenSvcClient {
     private readonly baseUrl;
     private readonly apiKey?;
@@ -66,7 +67,7 @@ export declare class TokenSvcClient {
     readonly catalog: {
         listLlms: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<PublicLlmDTO>>;
         listModels: (params?: ListPublicModelsParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<PublicModelDTO>>;
-        listCapabilities: (params?: ListModelCapabilitiesParams, opts?: TokenSvcRequestOptions) => Promise<ModelCapabilityDTO[]>;
+        listCapabilities: (params?: ListModelCapabilitiesParams, opts?: TokenSvcRequestOptions) => Promise<ModelCapabilityDTO>;
         createLlm: (dto: CreateLlmDTO, opts?: TokenSvcRequestOptions) => Promise<LlmRowDTO>;
         createModel: (dto: CreateModelDTO, opts?: TokenSvcRequestOptions) => Promise<PublicModelDTO>;
         listModelPrices: (modelId: string, opts?: TokenSvcRequestOptions) => Promise<ModelPriceHistoryDTO>;

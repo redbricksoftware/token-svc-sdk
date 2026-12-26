@@ -6,6 +6,7 @@ const SAFE_RESPONSE_HEADERS = [
     'content-disposition',
     'location',
     'x-request-id',
+    'x-content-type-options',
     'retry-after',
     'x-vercel-ai-ui-message-stream',
     'cache-control',
@@ -76,9 +77,17 @@ export function createNodeProxyHandler(options) {
     const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
     return async function handleTokenSvcNodeProxy(req, res) {
         const rawUrl = req.originalUrl ?? req.url ?? '/';
+        let parsedUrl;
+        try {
+            parsedUrl = new URL(rawUrl, 'http://localhost');
+        }
+        catch {
+            writeJson(res, 400, { message: 'malformed request url' });
+            return;
+        }
         const qIndex = rawUrl.indexOf('?');
         const pathname = qIndex === -1 ? rawUrl : rawUrl.slice(0, qIndex);
-        const search = qIndex === -1 ? '' : rawUrl.slice(qIndex);
+        const search = parsedUrl.search;
         const guard = validateAndStripProxyPath(pathname, options.stripPrefix, options.blockedPrefixes);
         if (!guard.ok) {
             writeJson(res, guard.status, { message: guard.message });
@@ -109,13 +118,13 @@ export function createNodeProxyHandler(options) {
             if (!res.writableEnded)
                 timeoutCtrl.abort('client-closed');
         };
-        if (typeof req.once === 'function') {
-            req.once('close', onClientClose);
+        if (typeof res.once === 'function') {
+            res.once('close', onClientClose);
         }
         const cleanupAbort = () => {
             clearTimeout(timer);
-            if (typeof req.removeListener === 'function') {
-                req.removeListener('close', onClientClose);
+            if (typeof res.removeListener === 'function') {
+                res.removeListener('close', onClientClose);
             }
         };
         const hasBody = method === 'POST' || method === 'PUT' || method === 'PATCH';
@@ -162,6 +171,8 @@ export function createNodeProxyHandler(options) {
             cleanupAbort();
         }
         if (upstream.status >= 500) {
+            cleanupAbort();
+            void upstream.body?.cancel().catch(() => undefined);
             if (upstream.status === 503) {
                 writeJson(res, 503, { message: 'token-svc is temporarily unavailable', upstreamStatus: 503 });
             }

@@ -43,20 +43,7 @@ export function validateAndStripProxyPath(rawPathname, stripPrefix, blockedPrefi
     if (hasInvalidPathChars(rawPathname)) {
         return { ok: false, status: 400, message: 'invalid characters in proxy path' };
     }
-    let stripped = rawPathname;
-    if (stripPrefix) {
-        const normalizedPrefix = stripPrefix.replace(/\/+$/, '');
-        if (normalizedPrefix && (stripped === normalizedPrefix || stripped.startsWith(`${normalizedPrefix}/`))) {
-            stripped = stripped.slice(normalizedPrefix.length);
-        }
-    }
-    if (!stripped || !stripped.startsWith('/')) {
-        stripped = stripped ? `/${stripped}` : '/';
-    }
-    if (hasInvalidPathChars(stripped)) {
-        return { ok: false, status: 400, message: 'invalid characters in proxy path' };
-    }
-    let decoded = stripped;
+    let decoded = rawPathname.startsWith('/') ? rawPathname : `/${rawPathname}`;
     for (let round = 0; round < MAX_DECODE_ROUNDS; round++) {
         let next;
         try {
@@ -82,7 +69,22 @@ export function validateAndStripProxyPath(rawPathname, stripPrefix, blockedPrefi
     if (hasInvalidPathChars(decoded)) {
         return { ok: false, status: 400, message: 'invalid characters in proxy path' };
     }
-    const normalized = normalizePosixPath(decoded.startsWith('/') ? decoded : `/${decoded}`);
+    let normalized = normalizePosixPath(decoded.startsWith('/') ? decoded : `/${decoded}`);
+    if (stripPrefix) {
+        const normalizedPrefix = stripPrefix.replace(/\/+$/, '');
+        if (normalizedPrefix) {
+            const cleanPrefix = normalizePosixPath(normalizedPrefix.startsWith('/') ? normalizedPrefix : `/${normalizedPrefix}`);
+            if (normalized === cleanPrefix) {
+                normalized = '/';
+            }
+            else if (normalized.startsWith(`${cleanPrefix}/`)) {
+                normalized = normalized.slice(cleanPrefix.length);
+            }
+        }
+    }
+    if (!normalized.startsWith('/')) {
+        normalized = `/${normalized}`;
+    }
     const normalizedLower = normalized.toLowerCase();
     for (const rawBlocked of blockedPrefixes) {
         const blocked = (rawBlocked.replace(/\/+$/, '') || '/').toLowerCase();

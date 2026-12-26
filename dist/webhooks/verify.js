@@ -31,15 +31,25 @@ function getHeader(headers, name) {
  * with `timingSafeEqual` to avoid length-dependent timing leaks.
  */
 function verifyWithSingleSecret(input, secret) {
+    if (typeof input.rawBody !== 'string' && !Buffer.isBuffer(input.rawBody)) {
+        return { valid: false, reason: 'invalid rawBody' };
+    }
     const rawBody = Buffer.isBuffer(input.rawBody) ? input.rawBody.toString('utf8') : input.rawBody;
     const prefix = input.headerPrefix?.trim() || 'X-TokenSvc';
     const toleranceSec = input.toleranceSec ?? 300;
+    if (!Number.isFinite(toleranceSec) || toleranceSec < 0) {
+        return { valid: false, reason: 'invalid tolerance' };
+    }
     const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000);
     const allowLegacyV1 = input.allowLegacyV1 ?? false;
-    const sigV2 = getHeader(input.headers, `${prefix}-Signature-V2`)?.trim();
+    const sigV2Header = getHeader(input.headers, `${prefix}-Signature-V2`);
+    const sigV2 = sigV2Header?.trim();
     const tsRaw = getHeader(input.headers, `${prefix}-Timestamp`)?.trim();
     const eventId = getHeader(input.headers, `${prefix}-Event-Id`)?.trim() || null;
-    if (sigV2) {
+    if (sigV2Header !== undefined) {
+        if (!sigV2) {
+            return { valid: false, reason: 'empty v2 signature' };
+        }
         if (!tsRaw || !/^\d+$/.test(tsRaw)) {
             return { valid: false, reason: 'missing or invalid timestamp' };
         }

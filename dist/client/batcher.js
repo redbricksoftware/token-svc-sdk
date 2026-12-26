@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { NON_RETRYABLE_429_CODES } from './client.js';
 import { TokenSvcApiError } from './errors.js';
 const MAX_BACKOFF_MS = 10_000;
+const DEFAULT_MAX_QUEUE_SIZE = 10_000;
 function isRetryableBatchError(err) {
     if (err instanceof TokenSvcApiError) {
+        if (err.status === 429 && NON_RETRYABLE_429_CODES.has(err.code)) {
+            return false;
+        }
         return err.status === 429 || err.status >= 500;
     }
     return err instanceof TypeError;
@@ -19,6 +24,7 @@ export class TokenSvcMeterBatcher {
     client;
     mode;
     maxBatchSize;
+    maxQueueSize;
     flushIntervalMs;
     maxRetries;
     retryBaseDelayMs;
@@ -31,6 +37,7 @@ export class TokenSvcMeterBatcher {
         this.client = options.client;
         this.mode = options.mode ?? 'org';
         this.maxBatchSize = Math.min(100, Math.max(1, options.maxBatchSize ?? 50));
+        this.maxQueueSize = Math.max(this.maxBatchSize, options.maxQueueSize ?? DEFAULT_MAX_QUEUE_SIZE);
         this.flushIntervalMs = Math.max(0, options.flushIntervalMs ?? 2000);
         this.maxRetries = Math.max(0, options.maxRetries ?? 3);
         this.retryBaseDelayMs = Math.max(1, options.retryBaseDelayMs ?? 200);
@@ -45,9 +52,13 @@ export class TokenSvcMeterBatcher {
             ...event,
             idempotencyKey: event.idempotencyKey ?? randomUUID(),
         };
+        if (this.buffer.length >= this.maxQueueSize) {
+            this.onError?.(new Error(`meter batcher queue exceeded maximum size of ${this.maxQueueSize}`), [copy]);
+            return;
+        }
         this.buffer.push(copy);
         if (this.buffer.length >= this.maxBatchSize) {
-            void this.flush();
+            void this.flush().catch(() => undefined);
         }
         else {
             this.ensureTimer();
@@ -58,7 +69,7 @@ export class TokenSvcMeterBatcher {
             return;
         this.timer = setInterval(() => {
             if (this.buffer.length > 0) {
-                void this.flush();
+                void this.flush().catch(() => undefined);
             }
         }, this.flushIntervalMs);
         if (typeof this.timer.unref === 'function') {
@@ -72,11 +83,11 @@ export class TokenSvcMeterBatcher {
         }
     }
     async flush() {
-        if (this.activeFlush) {
+        while (this.activeFlush) {
             await this.activeFlush;
-            if (this.buffer.length === 0)
-                return;
         }
+        if (this.buffer.length === 0)
+            return;
         const run = (async () => {
             while (this.buffer.length > 0) {
                 const batch = this.buffer.splice(0, this.maxBatchSize);

@@ -338,4 +338,62 @@ describe('dual-secret rotation and createTokenSvcWebhookRouter', () => {
       expect(res.handled).toBe(false);
     }
   });
+
+  it('blocks empty V2 header downgrade, invalid toleranceSec, non-string rawBody, and future timestamps', () => {
+    const body = '{"eventType":"webhook.test"}';
+    const sigV1 = sign(body, newSecret);
+    // Empty V2 header must NOT fall back to legacy V1 even when allowLegacyV1 is true.
+    expect(
+      verifyTokenSvcWebhook({
+        rawBody: body,
+        secret: newSecret,
+        allowLegacyV1: true,
+        headers: {
+          'X-TokenSvc-Signature-V2': '',
+          'X-TokenSvc-Signature': sigV1,
+        },
+      }),
+    ).toEqual({ valid: false, reason: 'empty v2 signature' });
+
+    expect(
+      verifyTokenSvcWebhook({
+        rawBody: body,
+        secret: newSecret,
+        toleranceSec: Number.NaN,
+        headers: {},
+      }),
+    ).toEqual({ valid: false, reason: 'invalid tolerance' });
+
+    expect(
+      verifyTokenSvcWebhook({
+        rawBody: body,
+        secret: newSecret,
+        toleranceSec: -5,
+        headers: {},
+      }),
+    ).toEqual({ valid: false, reason: 'invalid tolerance' });
+
+    expect(
+      verifyTokenSvcWebhook({
+        rawBody: 123 as unknown as string,
+        secret: newSecret,
+        headers: {},
+      }),
+    ).toEqual({ valid: false, reason: 'invalid rawBody' });
+
+    const futureTs = timestamp + 301;
+    const futureSig = sign(`v2.${futureTs}.${eventId}.${body}`, newSecret);
+    expect(
+      verifyTokenSvcWebhook({
+        rawBody: body,
+        secret: newSecret,
+        nowSec: timestamp,
+        headers: {
+          'X-TokenSvc-Timestamp': String(futureTs),
+          'X-TokenSvc-Event-Id': eventId,
+          'X-TokenSvc-Signature-V2': futureSig,
+        },
+      }),
+    ).toEqual({ valid: false, reason: 'timestamp outside tolerance' });
+  });
 });

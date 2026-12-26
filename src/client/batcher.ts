@@ -4,7 +4,7 @@ import type {
   PostAdminMeterEventDTO,
   PostMeterEventDTO,
 } from '../types/dtos.js';
-import type { TokenSvcClient } from './client.js';
+import { NON_RETRYABLE_429_CODES, type TokenSvcClient } from './client.js';
 import { TokenSvcApiError } from './errors.js';
 
 export type MeterBatcherMode = 'org' | 'admin';
@@ -15,22 +15,28 @@ export interface TokenSvcMeterBatcherOptions<TEvent extends PostMeterEventDTO = 
   mode?: MeterBatcherMode;
   /** Max events per flush request (clamped 1..100, default 50). */
   maxBatchSize?: number;
+  /** Max buffered events before dropping new events via `onError` (default 10_000). */
+  maxQueueSize?: number;
   /** Periodic flush interval in ms (0 disables background timer, default 2000). */
   flushIntervalMs?: number;
   /** Max retry attempts for transient 429/5xx/network errors (default 3). */
   maxRetries?: number;
   /** Base exponential backoff delay in ms (default 200). */
   retryBaseDelayMs?: number;
-  /** Called if a batch fails permanently after retries. */
+  /** Called if a batch fails permanently after retries or queue overflows. */
   onError?: (err: unknown, batch: TEvent[]) => void;
   /** Called after each successful batch flush. */
   onFlush?: (result: BatchMeterEventResponseDTO, batchSize: number) => void;
 }
 
 const MAX_BACKOFF_MS = 10_000;
+const DEFAULT_MAX_QUEUE_SIZE = 10_000;
 
 function isRetryableBatchError(err: unknown): boolean {
   if (err instanceof TokenSvcApiError) {
+    if (err.status === 429 && NON_RETRYABLE_429_CODES.has(err.code)) {
+      return false;
+    }
     return err.status === 429 || err.status >= 500;
   }
   return err instanceof TypeError;
@@ -49,6 +55,7 @@ export class TokenSvcMeterBatcher<TEvent extends PostMeterEventDTO = PostMeterEv
   private readonly client: TokenSvcClient;
   private readonly mode: MeterBatcherMode;
   private readonly maxBatchSize: number;
+  private readonly maxQueueSize: number;
   private readonly flushIntervalMs: number;
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
@@ -63,6 +70,7 @@ export class TokenSvcMeterBatcher<TEvent extends PostMeterEventDTO = PostMeterEv
     this.client = options.client;
     this.mode = options.mode ?? 'org';
     this.maxBatchSize = Math.min(100, Math.max(1, options.maxBatchSize ?? 50));
+    this.maxQueueSize = Math.max(this.maxBatchSize, options.maxQueueSize ?? DEFAULT_MAX_QUEUE_SIZE);
     this.flushIntervalMs = Math.max(0, options.flushIntervalMs ?? 2000);
     this.maxRetries = Math.max(0, options.maxRetries ?? 3);
     this.retryBaseDelayMs = Math.max(1, options.retryBaseDelayMs ?? 200);
@@ -79,10 +87,14 @@ export class TokenSvcMeterBatcher<TEvent extends PostMeterEventDTO = PostMeterEv
       ...event,
       idempotencyKey: event.idempotencyKey ?? randomUUID(),
     };
+    if (this.buffer.length >= this.maxQueueSize) {
+      this.onError?.(new Error(`meter batcher queue exceeded maximum size of ${this.maxQueueSize}`), [copy]);
+      return;
+    }
     this.buffer.push(copy);
 
     if (this.buffer.length >= this.maxBatchSize) {
-      void this.flush();
+      void this.flush().catch(() => undefined);
     } else {
       this.ensureTimer();
     }
@@ -92,7 +104,7 @@ export class TokenSvcMeterBatcher<TEvent extends PostMeterEventDTO = PostMeterEv
     if (this.timer !== null || this.flushIntervalMs <= 0) return;
     this.timer = setInterval(() => {
       if (this.buffer.length > 0) {
-        void this.flush();
+        void this.flush().catch(() => undefined);
       }
     }, this.flushIntervalMs);
     if (typeof this.timer.unref === 'function') {
@@ -108,10 +120,10 @@ export class TokenSvcMeterBatcher<TEvent extends PostMeterEventDTO = PostMeterEv
   }
 
   async flush(): Promise<void> {
-    if (this.activeFlush) {
+    while (this.activeFlush) {
       await this.activeFlush;
-      if (this.buffer.length === 0) return;
     }
+    if (this.buffer.length === 0) return;
 
     const run = (async () => {
       while (this.buffer.length > 0) {
