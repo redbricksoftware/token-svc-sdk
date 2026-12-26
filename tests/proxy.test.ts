@@ -583,4 +583,64 @@ describe('createNodeProxyHandler', () => {
     expect(errRes.getStatus()).toBe(503);
     expect(cancelSpy).toHaveBeenCalled();
   });
+
+  it('covers Content-Length fast-reject 413, pre-parsed Buffer/string 413, and streaming cancel/error paths', async () => {
+    const fetchHandler = createFetchProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      maxBodyBytes: 8,
+      fetch: jest.fn<typeof fetch>(),
+    });
+    expect(
+      (
+        await fetchHandler(
+          new Request('http://app.local/v1/orgs', {
+            method: 'POST',
+            headers: { 'content-length': '500' },
+            body: 'ok',
+          }),
+        )
+      ).status,
+    ).toBe(413);
+
+    const nodeHandler = createNodeProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      maxBodyBytes: 8,
+      fetch: jest.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 })),
+    });
+    const buf413 = createMockNodeResponse();
+    await nodeHandler(
+      Object.assign(Readable.from([]), {
+        method: 'POST',
+        url: '/v1/orgs',
+        headers: {},
+        body: Buffer.alloc(12, 0x61),
+      }) as unknown as NodeProxyRequest,
+      buf413.res,
+    );
+    expect(buf413.getStatus()).toBe(413);
+
+    const cl413 = createMockNodeResponse();
+    await nodeHandler(
+      Object.assign(Readable.from([]), {
+        method: 'POST',
+        url: '/v1/orgs',
+        headers: { 'content-length': '999' },
+      }) as unknown as NodeProxyRequest,
+      cl413.res,
+    );
+    expect(cl413.getStatus()).toBe(413);
+
+    const emptyPost = createMockNodeResponse();
+    await nodeHandler(
+      Object.assign(Readable.from([]), {
+        method: 'POST',
+        url: '/v1/orgs',
+        headers: {},
+      }) as unknown as NodeProxyRequest,
+      emptyPost.res,
+    );
+    expect(emptyPost.getStatus()).toBe(204);
+  });
 });

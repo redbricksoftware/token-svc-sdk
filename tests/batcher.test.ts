@@ -222,4 +222,39 @@ describe('TokenSvcMeterBatcher', () => {
     expect(timerBatcher.pendingCount).toBe(0);
     await timerBatcher.close();
   });
+
+  it('retries TypeError network failures, invokes onError after exhausting retries, and no-ops empty flush()', async () => {
+    const mockFetch = jest
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError('network reset'))
+      .mockResolvedValueOnce(jsonResponse({ succeededCount: 1, failedCount: 0, results: [] }));
+    const client = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_live_org',
+      fetch: mockFetch,
+    });
+    const onError = jest.fn();
+    const batcher = new TokenSvcMeterBatcher({
+      client,
+      maxBatchSize: 10,
+      flushIntervalMs: 0,
+      maxRetries: 1,
+      retryBaseDelayMs: 1,
+      onError,
+    });
+
+    await batcher.flush(); // empty buffer no-op
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    batcher.enqueue({ meterSlug: 'm', occurredAt: '2026-12-25T00:00:00.000Z', quantity: '1' });
+    await batcher.flush();
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(onError).not.toHaveBeenCalled();
+
+    // Exhaust retries permanently
+    mockFetch.mockRejectedValue(new TypeError('still down'));
+    batcher.enqueue({ meterSlug: 'm', occurredAt: '2026-12-25T00:00:01.000Z', quantity: '2' });
+    await batcher.flush();
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
 });

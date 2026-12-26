@@ -592,4 +592,28 @@ describe('TokenSvcClient', () => {
     expect(cap).toMatchObject({ provider: 'openai', modelSlug: 'gpt-4o' });
     expect(mockFetch.mock.calls[1][1]?.redirect).toBe('manual');
   });
+
+  it('handles HTTP-date Retry-After headers, pre-aborted AbortSignal, and dynamic getHeaders', async () => {
+    const pastDate = new Date(Date.now() - 1000).toUTCString();
+    const mockFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('busy', { status: 429, headers: { 'Retry-After': pastDate } }))
+      .mockResolvedValueOnce(jsonResponse({ status: 'ok' }));
+
+    const client = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      getHeaders: async () => ({ 'X-Trace': 't1' }),
+      maxRetries: 1,
+      retryBaseDelayMs: 1,
+      fetch: mockFetch,
+    });
+
+    await expect(client.orgs.list()).resolves.toEqual({ status: 'ok' });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(new Headers(mockFetch.mock.calls[0][1]?.headers).get('x-trace')).toBe('t1');
+
+    const ctrl = new AbortController();
+    ctrl.abort(new Error('cancelled'));
+    await expect(client.health.readyz({ signal: ctrl.signal })).rejects.toThrow();
+  });
 });
