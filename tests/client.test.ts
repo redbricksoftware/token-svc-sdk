@@ -661,4 +661,143 @@ describe('TokenSvcClient', () => {
       'DELETE /v1/admin/ai/proposals/p%2F1',
     ]);
   });
+
+  it('supports org hierarchy, encryption-key rotation, and org-scoped credit/lease endpoints', async () => {
+    const calls: Array<{ method: string; path: string; auth: string | null; adminKey: string | null }> = [];
+    const mockFetch = jest.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const headers = new Headers(init?.headers);
+      calls.push({
+        method: init?.method ?? 'GET',
+        path: new URL(String(input)).pathname,
+        auth: headers.get('authorization'),
+        adminKey: headers.get('x-admin-key'),
+      });
+      return jsonResponse({ ok: true });
+    });
+
+    const client = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_live_runtime',
+      adminKey: 'tok_admin_master',
+      fetch: mockFetch,
+    });
+
+    await client.orgs.reparent('o/1', { parentOrgId: 'parent-1' });
+    await client.orgs.getTree('o/1');
+    await client.orgs.listDescendants('o/1');
+    await client.orgs.getEncryptionKeyStatus('o/1');
+    await client.orgs.rotateEncryptionKey('o/1');
+    await client.budget.reserveOrg('o/1', { amountCreditsMicro: '10', idempotencyKey: 'k1' });
+    await client.budget.releaseOrg('o/1', { reservationId: 'r1' });
+    await client.budget.consumeOrg('o/1', { reservationId: 'r1', actualCreditsMicro: '5' });
+    await client.budget.extendOrg('o/1', { reservationId: 'r1', ttlMs: 30_000 });
+    await client.budget.acquireLease('o/1', {
+      amountCreditsMicro: '100',
+      ttlMs: 30_000,
+      instanceId: 'inst-1',
+      idempotencyKey: 'l1',
+    });
+    await client.budget.renewLease('o/1', 'lease/1', {
+      spentCreditsMicro: '10',
+      nextAmountCreditsMicro: '100',
+      ttlMs: 30_000,
+    });
+
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'POST /v1/admin/organizations/o%2F1/reparent',
+      'GET /v1/admin/organizations/o%2F1/tree',
+      'GET /v1/admin/organizations/o%2F1/descendants',
+      'GET /v1/organizations/o%2F1/encryption-key',
+      'POST /v1/organizations/o%2F1/encryption-key/rotate',
+      'POST /v1/organizations/o%2F1/credit/reserve',
+      'POST /v1/organizations/o%2F1/credit/release',
+      'POST /v1/organizations/o%2F1/credit/consume',
+      'POST /v1/organizations/o%2F1/credit/extend',
+      'POST /v1/organizations/o%2F1/credit/lease',
+      'POST /v1/organizations/o%2F1/credit/lease/lease%2F1/renew',
+    ]);
+    // Admin routes use X-Admin-Key
+    expect(calls[0].adminKey).toBe('tok_admin_master');
+    // authKind: 'org' routes prefer Bearer tok_live_* even when adminKey is also configured
+    for (let i = 5; i < calls.length; i++) {
+      expect(calls[i].auth).toBe('Bearer tok_live_runtime');
+      expect(calls[i].adminKey).toBeNull();
+    }
+  });
+
+  it('covers non-tok_live apiKey fallback, custom headers, Retry-After numeric/invalid, idempotencyKey header retry, mid-sleep abort, and toApiError fallback', async () => {
+    const cancelSpy = jest.fn(async () => undefined);
+    const mockFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(new ReadableStream({ cancel: cancelSpy }), {
+          status: 503,
+          headers: { 'Retry-After': '0.001' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response('busy', { status: 429, headers: { 'Retry-After': 'not-a-date' } }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ ok: true }))
+      .mockResolvedValueOnce(jsonResponse({ code: 42, field: 99 }, 400));
+
+    const client = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'legacy_admin_key_value',
+      maxRetries: 2,
+      retryBaseDelayMs: 1,
+      fetch: mockFetch,
+    });
+
+    await expect(
+      client.orgs.create(
+        { name: 'acme' },
+        { idempotencyKey: 'hdr-idem-1', headers: { 'X-Custom': 'yes' } },
+      ),
+    ).resolves.toEqual({ ok: true });
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(cancelSpy).toHaveBeenCalled();
+    const firstHeaders = new Headers(mockFetch.mock.calls[0][1]?.headers);
+    expect(firstHeaders.get('x-admin-key')).toBe('legacy_admin_key_value');
+    expect(firstHeaders.get('idempotency-key')).toBe('hdr-idem-1');
+    expect(firstHeaders.get('x-custom')).toBe('yes');
+
+    // toApiError falls back when message/code/field are absent or non-string
+    await expect(client.health.readyz()).rejects.toMatchObject({
+      name: 'TokenSvcApiError',
+      status: 400,
+      code: 'UNKNOWN',
+      field: null,
+      message: 'token-svc returned HTTP 400',
+    });
+
+    // Mid-retry abort cancels sleep immediately
+    const ctrl = new AbortController();
+    const sleepFetch = jest.fn<typeof fetch>().mockResolvedValue(
+      new Response('slow retry', { status: 503, headers: { 'Retry-After': '10' } }),
+    );
+    const slowClient = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      maxRetries: 2,
+      fetch: sleepFetch,
+    });
+    const reqPromise = slowClient.health.readyz({ signal: ctrl.signal });
+    await new Promise((r) => setTimeout(r, 15));
+    ctrl.abort(new Error('abort-during-backoff'));
+    await expect(reqPromise).rejects.toThrow('abort-during-backoff');
+
+    // Caller abort mid-fetch propagates through combineSignals listener
+    const midFetchCtrl = new AbortController();
+    const midFetch = jest.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      await new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      });
+      return jsonResponse({});
+    });
+    const midClient = createTokenSvcClient({ baseUrl: 'http://token-svc:3001', maxRetries: 0, fetch: midFetch });
+    const midReq = midClient.health.readyz({ signal: midFetchCtrl.signal });
+    await new Promise((r) => setTimeout(r, 10));
+    midFetchCtrl.abort(new Error('abort-in-flight'));
+    await expect(midReq).rejects.toThrow('abort-in-flight');
+  });
 });

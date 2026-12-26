@@ -12,8 +12,10 @@ export class CreditGateUnavailableError extends Error {
     }
 }
 function isTimeoutError(err) {
-    if (err instanceof Error) {
-        return err.name === 'AbortError' || err.name === 'TimeoutError' || /timed out/i.test(err.message);
+    if (err !== null && typeof err === 'object') {
+        const name = 'name' in err && typeof err.name === 'string' ? err.name : '';
+        const message = 'message' in err && typeof err.message === 'string' ? err.message : '';
+        return name === 'AbortError' || name === 'TimeoutError' || /timed out/i.test(message);
     }
     return false;
 }

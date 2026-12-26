@@ -643,4 +643,165 @@ describe('createNodeProxyHandler', () => {
     );
     expect(emptyPost.getStatus()).toBe(204);
   });
+
+  it('rejects excessive and deeply malformed percent-encoding in path guard', () => {
+    // 6 rounds of valid encoding of 'a' -> exceeds MAX_DECODE_ROUNDS (5)
+    expect(validateAndStripProxyPath('/%25252525252561')).toEqual({
+      ok: false,
+      status: 400,
+      message: 'excessive path encoding',
+    });
+    // 5 rounds of encoding wrapping malformed '%ZZ' -> round 5 yields '%ZZ', caught in final checkDecoded
+    expect(validateAndStripProxyPath('/%2525252525ZZ')).toEqual({
+      ok: false,
+      status: 400,
+      message: 'malformed path encoding',
+    });
+  });
+
+  it('covers fetch proxy getUpstreamHeaders, null POST body, pre-aborted signal, and stream cancel/error', async () => {
+    let seenHeaders: Headers | undefined;
+    const mockFetch = jest.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      seenHeaders = new Headers(init?.headers);
+      return jsonResponse({ ok: true });
+    });
+
+    function jsonResponse(body: unknown, status = 200): Response {
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    const handler = createFetchProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      getUpstreamHeaders: async () => ({ 'X-Trusted-Org': 'org-99' }),
+      fetch: mockFetch,
+    });
+    // POST with null body exercises request.body === null branch
+    const res = await handler(new Request('http://app.local/v1/orgs', { method: 'POST' }));
+    expect(res.status).toBe(200);
+    expect(seenHeaders?.get('x-trusted-org')).toBe('org-99');
+
+    // Pre-aborted request signal aborts immediately
+    const preAborted = new AbortController();
+    preAborted.abort('client-gone');
+    mockFetch.mockImplementationOnce(async (_url, init) => {
+      expect(init?.signal?.aborted).toBe(true);
+      throw new Error('aborted');
+    });
+    const abortedRes = await handler(new Request('http://app.local/v1/orgs', { signal: preAborted.signal }));
+    expect(abortedRes.status).toBe(502);
+
+    // Streaming cancel invokes upstream reader.cancel()
+    const cancelSpy = jest.fn(async () => undefined);
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('chunk-1'));
+          },
+          cancel: cancelSpy,
+        }),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ),
+    );
+    const streamRes = await handler(new Request('http://app.local/v1/ai/chat', { method: 'POST', body: '{}' }));
+    const reader = streamRes.body!.getReader();
+    await reader.read();
+    await reader.cancel('stopped');
+    expect(cancelSpy).toHaveBeenCalled();
+
+    // Streaming error propagates to downstream reader
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull() {
+            throw new Error('upstream reset');
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ),
+    );
+    const errStreamRes = await handler(new Request('http://app.local/v1/ai/chat', { method: 'POST', body: '{}' }));
+    await expect(errStreamRes.body!.getReader().read()).rejects.toThrow('upstream reset');
+  });
+
+  it('covers node proxy headersSent guard, raw body error propagation, client close, stream error, and arrayBuffer fallback', async () => {
+    // headersSent guard on error response
+    const mockFetch = jest.fn<typeof fetch>().mockResolvedValue(new Response('fail', { status: 500 }));
+    const handler = createNodeProxyHandler({
+      baseUrl: 'http://token-svc:3001',
+      apiKey: 'tok_admin_secret',
+      fetch: mockFetch,
+    });
+    const sentMock = createMockNodeResponse();
+    Object.assign(sentMock.res, { headersSent: true });
+    await handler(
+      Object.assign(Readable.from([]), { method: 'GET', url: '/v1/orgs', headers: {} }) as unknown as NodeProxyRequest,
+      sentMock.res,
+    );
+    expect(sentMock.isEnded()).toBe(true);
+
+    // Non-PayloadTooLargeError from request stream propagates cleanly
+    const brokenReq = Object.assign(
+      new Readable({
+        read() {
+          this.destroy(new Error('socket hang up'));
+        },
+      }),
+      { method: 'POST', url: '/v1/orgs', headers: {} },
+    ) as unknown as NodeProxyRequest;
+    await expect(handler(brokenReq, createMockNodeResponse().res)).rejects.toThrow('socket hang up');
+
+    // Client close before upstream responds aborts and returns silently
+    const closeMock = createMockNodeResponse();
+    mockFetch.mockImplementationOnce(async (_url, init) => {
+      await new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        setImmediate(() => closeMock.res.emit('close'));
+      });
+      return new Response('never');
+    });
+    await handler(
+      Object.assign(Readable.from([]), { method: 'GET', url: '/v1/orgs', headers: {} }) as unknown as NodeProxyRequest,
+      closeMock.res,
+    );
+
+    // Upstream stream error ends response cleanly
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new Error('boom'));
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'text/csv' } },
+      ),
+    );
+    const streamErrRes = createMockNodeResponse();
+    await handler(
+      Object.assign(Readable.from([]), { method: 'GET', url: '/v1/admin/organizations/o1/usage.csv', headers: {} }) as unknown as NodeProxyRequest,
+      streamErrRes.res,
+    );
+    expect(streamErrRes.res.destroyed || streamErrRes.res.writableEnded).toBe(true);
+
+    // Minimal response without write/once uses arrayBuffer fallback
+    mockFetch.mockResolvedValueOnce(new Response('buffered-ok', { status: 200 }));
+    let endedBuf: Buffer | undefined;
+    const minimalRes = {
+      statusCode: 200,
+      headersSent: false,
+      setHeader: jest.fn(),
+      end: jest.fn((b?: Buffer) => {
+        endedBuf = b;
+      }),
+    } as unknown as ServerResponse;
+    await handler(
+      Object.assign(Readable.from([]), { method: 'GET', url: '/v1/orgs', headers: {} }) as unknown as NodeProxyRequest,
+      minimalRes,
+    );
+    expect(endedBuf?.toString('utf8')).toBe('buffered-ok');
+  });
 });

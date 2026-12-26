@@ -395,5 +395,18 @@ describe('dual-secret rotation and createTokenSvcWebhookRouter', () => {
         },
       }),
     ).toEqual({ valid: false, reason: 'timestamp outside tolerance' });
+
+    expect(
+      verifyTokenSvcWebhook({
+        rawBody: body,
+        secret: newSecret,
+        nowSec: timestamp,
+        headers: {
+          'X-TokenSvc-Timestamp': '99999999999999999999',
+          'X-TokenSvc-Event-Id': eventId,
+          'X-TokenSvc-Signature-V2': futureSig,
+        },
+      }),
+    ).toEqual({ valid: false, reason: 'invalid timestamp' });
   });
 });

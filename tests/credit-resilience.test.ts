@@ -279,4 +279,290 @@ describe('TokenSvcCreditLeaseManager', () => {
     );
     expect(manager.getLeaseSnapshot('org-1')).toBeNull();
   });
+
+  it('handles denied acquire/renew, oversized requests, transport fallback, and TTL-based background renewal', async () => {
+    let nowMs = 10_000;
+    const transport = makeMockTransport();
+    const gate = new TokenSvcCreditGate({
+      transport,
+      failureMode: 'fail-open',
+      failureThreshold: 1,
+      cooldownMs: 60_000,
+      now: () => nowMs,
+    });
+    const manager = new TokenSvcCreditLeaseManager({
+      gate,
+      leaseChunkMicro: 100n,
+      leaseTtlMs: 10_000,
+      refillThresholdRatio: 0.1,
+      refillTtlRatio: 0.5,
+      now: () => nowMs,
+    });
+
+    // Denied lease acquire -> returns remote denial
+    transport.acquireLease.mockResolvedValueOnce(makeLeaseRes({ canProceed: false, reservationId: null }));
+    const denied = await manager.authorize('org-deny', '50');
+    expect(denied).toMatchObject({ allowed: false, source: 'remote', degraded: false, reservationId: null });
+    denied.settle('0');
+
+    // Oversized request (> leaseChunkMicro) acquires desiredChunk=est without expiresAt/leaseTtlMs
+    transport.acquireLease.mockResolvedValueOnce({
+      ...makeReserveRes({ reservationId: 'lease-big' }),
+    } as LeaseCreditResponseDTO);
+    const big = await manager.authorize('org-big', '250');
+    expect(big.allowed).toBe(true);
+    expect(transport.acquireLease.mock.calls[1][1].amountCreditsMicro).toBe('250');
+    // Duplicate settle is ignored and settle clamps negative/positive overflow at 0n
+    big.settle('0');
+    big.settle('999');
+    expect(manager.getLeaseSnapshot('org-big')?.spentSinceSyncMicro).toBe(0n);
+    manager.settle('org-big', '0', '500');
+    expect(manager.getLeaseSnapshot('org-big')?.remainingMicro).toBe(0n);
+    // settle on unknown org is a no-op
+    manager.settle('org-missing', '10', '5');
+
+    // TTL ratio triggers background renewal; if it fails, renewingPromise is cleared without crashing
+    transport.acquireLease.mockResolvedValueOnce(
+      makeLeaseRes({
+        reservationId: 'lease-ttl',
+        expiresAt: new Date(nowMs + 10_000).toISOString(),
+        leaseTtlMs: 10_000,
+      }),
+    );
+    await manager.authorize('org-ttl', '10');
+    nowMs += 6_000; // 4s left of 10s (40% < 50% refillTtlRatio)
+    transport.renewLease.mockRejectedValueOnce(new Error('transient renew failure'));
+    const ttlHit = await manager.authorize('org-ttl', '10');
+    expect(ttlHit.allowed).toBe(true);
+    expect(ttlHit.source).toBe('lease');
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Expire the lease and return denied on sync renew
+    nowMs += 10_000;
+    // Reset circuit after earlier renew failure by using a fresh manager/gate
+    const transport2 = makeMockTransport();
+    const gate2 = new TokenSvcCreditGate({ transport: transport2, failureMode: 'fail-open', now: () => nowMs });
+    const manager2 = new TokenSvcCreditLeaseManager({
+      gate: gate2,
+      leaseChunkMicro: 100n,
+      leaseTtlMs: 10_000,
+      now: () => nowMs,
+    });
+    transport2.acquireLease.mockResolvedValueOnce(
+      makeLeaseRes({
+        reservationId: 'lease-exp',
+        expiresAt: new Date(nowMs + 10_000).toISOString(),
+        leaseTtlMs: 10_000,
+      }),
+    );
+    await manager2.authorize('org-exp', '10');
+    nowMs += 11_000;
+    transport2.renewLease.mockResolvedValueOnce({
+      ...makeLeaseRes({ canProceed: false, reservationId: null }),
+      settledStatus: 'consumed',
+    });
+    const expDenied = await manager2.authorize('org-exp', '10');
+    expect(expDenied).toMatchObject({ allowed: false, source: 'remote', degraded: false });
+
+    // Transport failure on authorize falls back to gate policy
+    transport2.acquireLease.mockRejectedValueOnce(new Error('network down'));
+    const fb = await manager2.authorize('org-fb', '10');
+    expect(fb).toMatchObject({ allowed: true, source: 'fallback', degraded: true, reason: 'transport_error' });
+    fb.settle('5');
+
+    // drain awaits in-flight renewal before consuming
+    transport2.acquireLease.mockResolvedValueOnce(
+      makeLeaseRes({
+        reservationId: 'lease-drain-race',
+        expiresAt: new Date(nowMs + 10_000).toISOString(),
+        leaseTtlMs: 10_000,
+      }),
+    );
+    let resolveRenew!: (v: RenewCreditLeaseResponseDTO) => void;
+    transport2.renewLease.mockImplementationOnce(
+      () => new Promise<RenewCreditLeaseResponseDTO>((resolve) => { resolveRenew = resolve; }),
+    );
+    transport2.consume.mockResolvedValueOnce({ consumed: true, status: 'consumed' });
+    await manager2.authorize('org-race', '50');
+    // Drop below default 25% watermark to trigger background renewal
+    await manager2.authorize('org-race', '30');
+    const closePromise = manager2.close();
+    resolveRenew({
+      ...makeLeaseRes({ reservationId: 'lease-drain-race-2' }),
+      settledStatus: 'consumed',
+    });
+    await closePromise;
+    expect(transport2.consume).toHaveBeenCalled();
+  });
+});
+
+describe('TokenSvcCreditGate edge cases', () => {
+  it('supports release/extend/consume through breaker, timeouts, half-open rejection, and caller AbortSignal', async () => {
+    let nowMs = 1_000;
+    const degraded: string[] = [];
+    const denied: string[] = [];
+    const allowed: string[] = [];
+    const transport = makeMockTransport();
+    transport.release.mockResolvedValueOnce({ released: true, status: 'released' });
+    transport.extend.mockResolvedValueOnce({ extended: true, status: 'held', expiresAt: null });
+    transport.consume.mockResolvedValueOnce({ consumed: true, status: 'consumed' });
+
+    const gate = new TokenSvcCreditGate({
+      transport,
+      gateTimeoutMs: 25,
+      failureMode: 'fail-open-capped',
+      maxDegradedCalls: 1,
+      failureThreshold: 1,
+      cooldownMs: 5_000,
+      now: () => nowMs,
+      onDegraded: (i) => degraded.push(i.reason),
+      onFallbackAllow: (i) => allowed.push(i.reason),
+      onFallbackDeny: (i) => denied.push(i.reason),
+    });
+
+    await expect(gate.release('org-1', { reservationId: 'r1' })).resolves.toEqual({
+      released: true,
+      status: 'released',
+    });
+    await expect(
+      gate.extend('org-1', { reservationId: 'r1', ttlMs: 30_000 }),
+    ).resolves.toMatchObject({ extended: true, status: 'held' });
+    await expect(
+      gate.consume('org-1', { reservationId: 'r1', actualCreditsMicro: '5' }),
+    ).resolves.toEqual({ consumed: true, status: 'consumed' });
+
+    // Pre-aborted caller signal rejects immediately without tripping circuit
+    const preAborted = new AbortController();
+    preAborted.abort(new Error('caller cancelled'));
+    await expect(
+      gate.executeWithBreaker('org-1', async () => 'never', { signal: preAborted.signal }),
+    ).rejects.toThrow('caller cancelled');
+    expect(gate.circuitState).toBe('closed');
+
+    // Non-Error rejection maps to transport_error
+    transport.reserve.mockRejectedValueOnce('string failure');
+    const rStr = await gate.reserve('org-1', { amountCreditsMicro: '1', idempotencyKey: 's1' });
+    expect(rStr).toMatchObject({ allowed: true, degraded: true, reason: 'transport_error' });
+    expect(allowed).toContain('transport_error');
+
+    // Half-open concurrent probe is rejected with circuit_open
+    nowMs += 6_000;
+    let releaseProbe!: (v: ReserveCreditResponseDTO) => void;
+    transport.reserve.mockImplementationOnce(
+      () => new Promise<ReserveCreditResponseDTO>((resolve) => { releaseProbe = resolve; }),
+    );
+    const probe1 = gate.reserve('org-1', { amountCreditsMicro: '1', idempotencyKey: 'p1' });
+    const probe2 = await gate.reserve('org-1', { amountCreditsMicro: '1', idempotencyKey: 'p2' });
+    expect(probe2).toMatchObject({ allowed: false, degraded: true, reason: 'degraded_cap_exceeded' });
+    expect(degraded).toContain('circuit_open');
+    expect(denied).toContain('degraded_cap_exceeded');
+    releaseProbe(makeReserveRes());
+    await probe1;
+
+    // Request timeout triggers gateTimeoutMs abort signal
+    let timeoutSignalAborted = false;
+    transport.reserve.mockImplementationOnce(async (_orgId, _body, opts) => {
+      await new Promise((_resolve, reject) => {
+        opts?.signal?.addEventListener('abort', () => {
+          timeoutSignalAborted = Boolean(opts.signal?.aborted);
+          reject(opts.signal?.reason);
+        });
+      });
+      return makeReserveRes();
+    });
+    const rTimerAbort = await gate.reserve('org-1', { amountCreditsMicro: '1', idempotencyKey: 't0' });
+    expect(timeoutSignalAborted).toBe(true);
+    expect(rTimerAbort.degraded).toBe(true);
+
+    // TimeoutError / AbortError instance classifies as reason='timeout'
+    const gateTimeoutErr = new TokenSvcCreditGate({
+      transport,
+      failureMode: 'fail-closed',
+      onDegraded: (i) => degraded.push(i.reason),
+    });
+    const timeoutErr = new Error('Credit gate request timed out');
+    timeoutErr.name = 'TimeoutError';
+    transport.reserve.mockRejectedValueOnce(timeoutErr);
+    const rTimeout = await gateTimeoutErr.reserve('org-1', { amountCreditsMicro: '1', idempotencyKey: 't1' });
+    expect(rTimeout.degraded).toBe(true);
+    expect(rTimeout.allowed).toBe(false);
+    expect(degraded).toContain('timeout');
+
+    // Caller abort mid-flight aborts the inner signal
+    const gate2 = new TokenSvcCreditGate({ transport, gateTimeoutMs: 5_000 });
+    const midAbort = new AbortController();
+    const midPromise = gate2.executeWithBreaker(
+      'org-1',
+      async (opts) => {
+        await new Promise((_resolve, reject) => {
+          opts.signal?.addEventListener('abort', () => reject(opts.signal?.reason));
+        });
+        return 'never';
+      },
+      { signal: midAbort.signal },
+    );
+    midAbort.abort(new Error('mid-cancel'));
+    await expect(midPromise).rejects.toMatchObject({ name: 'CreditGateUnavailableError', reason: 'transport_error' });
+  });
+
+  it('handles deferred queue overflow, persist hook errors, and flush failures/dedup', async () => {
+    const reconcileErrors: string[] = [];
+    const transport = makeMockTransport();
+    const gate = new TokenSvcCreditGate({
+      transport,
+      maxDeferredQueueSize: 1,
+      onPersistFallback: async () => {
+        throw new Error('disk full');
+      },
+      onReconcileError: (err) => {
+        reconcileErrors.push(err instanceof Error ? err.message : String(err));
+      },
+    });
+
+    const event = {
+      name: 'llm',
+      occurredAt: '2026-12-26T00:00:00.000Z',
+      llm: 'openai',
+      model: 'gpt-4o',
+      inputTokens: '1',
+      outputTokens: '1',
+    };
+    gate.enqueueDeferredUsage('org-1', event);
+    gate.enqueueDeferredUsage('org-1', event); // overflows maxDeferredQueueSize=1
+    await new Promise((r) => setTimeout(r, 10));
+    expect(gate.deferredQueueSize).toBe(1);
+    expect(reconcileErrors).toEqual(
+      expect.arrayContaining(['disk full', expect.stringContaining('exceeded max size 1')]),
+    );
+
+    // Concurrent flush deduplicates and stops early on error preserving entry
+    let resolveFlush!: () => void;
+    transport.recordUsage!.mockImplementationOnce(
+      () => new Promise((_, reject) => {
+        resolveFlush = () => reject(new Error('still offline'));
+      }),
+    );
+    const f1 = gate.flushDeferredUsage();
+    const f2 = gate.flushDeferredUsage();
+    resolveFlush();
+    const [c1, c2] = await Promise.all([f1, f2]);
+    expect(c1).toBe(0);
+    expect(c2).toBe(0);
+    expect(gate.deferredQueueSize).toBe(1);
+    expect(reconcileErrors).toContain('still offline');
+
+    // No-op when transport has no recordUsage
+    const gateNoRecord = new TokenSvcCreditGate({
+      transport: {
+        reserve: transport.reserve,
+        consume: transport.consume,
+        release: transport.release,
+        extend: transport.extend,
+        acquireLease: transport.acquireLease,
+        renewLease: transport.renewLease,
+      },
+    });
+    gateNoRecord.enqueueDeferredUsage('org-1', event);
+    expect(await gateNoRecord.flushDeferredUsage()).toBe(0);
+  });
 });
