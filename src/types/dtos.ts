@@ -1027,6 +1027,8 @@ export interface MeterEventRowDTO {
   ratedCreditsMicro: string | null;
   billable: boolean;
   waivedReason: string | null;
+  voidedBy?: string | null;
+  voidedAt?: string | null;
   idempotencyKey: string | null;
   createdAt: string;
 }
@@ -1267,6 +1269,7 @@ export interface TriggerBillingSubmissionDTO {
   orgId: string;
   from: string;
   to: string;
+  idempotencyKey?: string;
 }
 
 export interface PreviewBillingTargetDTO {
@@ -1292,7 +1295,7 @@ export interface ListBillingSubmissionsParams extends CursorPageParams {
 
 // --- Phase 5: Plans, Assignments, Entitlements & Meter Analytics ---
 
-export type EntitlementValue = boolean | number | string;
+export type EntitlementValue = boolean | number | string | string[];
 
 export interface PlanCreditPolicyDefaultsDTO {
   billingMode?: BillingModeENUM;
@@ -1448,6 +1451,44 @@ export interface MeterUsageBreakdownResponseDTO {
   buckets: MeterUsageBucketDTO[];
   groupBy: string | null;
   groups: MeterUsageDimensionGroupDTO[];
+}
+
+export type FeatureValueType = 'boolean' | 'number' | 'string' | 'single_select' | 'multi_select';
+
+export interface FeatureDefinitionDTO {
+  id: string;
+  key: string;
+  name: string;
+  description: string | null;
+  valueType: FeatureValueType;
+  options: string[];
+  defaultValue: EntitlementValue | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateFeatureDefinitionDTO {
+  key: string;
+  name: string;
+  description?: string | null;
+  valueType: FeatureValueType;
+  options?: string[];
+  defaultValue?: EntitlementValue | null;
+  isActive?: boolean;
+}
+
+export interface UpdateFeatureDefinitionDTO {
+  name?: string;
+  description?: string | null;
+  valueType?: FeatureValueType;
+  options?: string[];
+  defaultValue?: EntitlementValue | null;
+  isActive?: boolean;
+}
+
+export interface AiChatRequestDTO {
+  messages: Array<Record<string, unknown>>;
 }
 
 export interface CrossOrgRatingSummaryParams {

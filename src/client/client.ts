@@ -1,4 +1,11 @@
 import type {
+  AiProposalConfirmResultDTO,
+  AiProposalDTO,
+  AiSettingsDTO,
+  AiStatusDTO,
+  UpdateAiSettingsDTO,
+} from '../types/ai.js';
+import type {
   ApiKeyRowDTO,
   AssignOrgPlanDTO,
   BatchMeterEventResponseDTO,
@@ -12,6 +19,7 @@ import type {
   CreateBillingTargetDTO,
   CreateCreditGrantDTO,
   CreateCreditRateCardDTO,
+  CreateFeatureDefinitionDTO,
   CreateLlmDTO,
   CreateMeterDTO,
   CreateMeterRateCardDTO,
@@ -40,6 +48,7 @@ import type {
   DailyUsageRollupResponseDTO,
   ExtendCreditRequestDTO,
   ExtendCreditResponseDTO,
+  FeatureDefinitionDTO,
   HealthStatusDTO,
   ListBillingExportsParams,
   ListBillingSubmissionsParams,
@@ -102,6 +111,7 @@ import type {
   UpdateBillingTargetDTO,
   UpdateCreditPolicyDTO,
   UpdateCreditRateCardDTO,
+  UpdateFeatureDefinitionDTO,
   UpdateMeterDTO,
   UpdateOrgDTO,
   UpdateOrgFeeScheduleDTO,
@@ -341,6 +351,23 @@ export class TokenSvcClient {
     hasFeature: (key: string, opts?: TokenSvcRequestOptions) => Promise<boolean>;
     meterUsageSummary: (params: UsageRollupsParams, opts?: TokenSvcRequestOptions) => Promise<OrgPeriodRatingSummaryDTO>;
     meterUsageBreakdown: (params: MeterUsageBreakdownParams, opts?: TokenSvcRequestOptions) => Promise<MeterUsageBreakdownResponseDTO>;
+  };
+
+  readonly features: {
+    list: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<FeatureDefinitionDTO>>;
+    get: (id: string, opts?: TokenSvcRequestOptions) => Promise<FeatureDefinitionDTO>;
+    create: (dto: CreateFeatureDefinitionDTO, opts?: TokenSvcRequestOptions) => Promise<FeatureDefinitionDTO>;
+    update: (id: string, dto: UpdateFeatureDefinitionDTO, opts?: TokenSvcRequestOptions) => Promise<FeatureDefinitionDTO>;
+    delete: (id: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+  };
+
+  readonly ai: {
+    status: (opts?: TokenSvcRequestOptions) => Promise<AiStatusDTO>;
+    getSettings: (opts?: TokenSvcRequestOptions) => Promise<AiSettingsDTO>;
+    updateSettings: (dto: UpdateAiSettingsDTO, opts?: TokenSvcRequestOptions) => Promise<AiSettingsDTO>;
+    getProposal: (id: string, opts?: TokenSvcRequestOptions) => Promise<AiProposalDTO>;
+    confirmProposal: (id: string, opts?: TokenSvcRequestOptions) => Promise<AiProposalConfirmResultDTO>;
+    cancelProposal: (id: string, opts?: TokenSvcRequestOptions) => Promise<{ proposalId: string; status: 'cancelled' }>;
   };
 
   readonly fees: {
@@ -892,6 +919,68 @@ export class TokenSvcClient {
           authKind: 'org',
           reqOpts: opts,
         }),
+    };
+
+    this.features = {
+      list: (opts) =>
+        this.request<PageResultDTO<FeatureDefinitionDTO>>('GET', '/v1/admin/features', {
+          authKind: 'admin',
+          reqOpts: opts,
+        }),
+      get: (id, opts) =>
+        this.request<FeatureDefinitionDTO>('GET', `/v1/admin/features/${encodeURIComponent(id)}`, {
+          authKind: 'admin',
+          reqOpts: opts,
+        }),
+      create: (dto, opts) =>
+        this.request<FeatureDefinitionDTO>('POST', '/v1/admin/features', {
+          authKind: 'admin',
+          body: dto,
+          reqOpts: opts,
+        }),
+      update: (id, dto, opts) =>
+        this.request<FeatureDefinitionDTO>('PATCH', `/v1/admin/features/${encodeURIComponent(id)}`, {
+          authKind: 'admin',
+          body: dto,
+          reqOpts: opts,
+        }),
+      delete: (id, opts) =>
+        this.request<void>('DELETE', `/v1/admin/features/${encodeURIComponent(id)}`, {
+          authKind: 'admin',
+          reqOpts: opts,
+        }),
+    };
+
+    this.ai = {
+      status: (opts) => this.request<AiStatusDTO>('GET', '/v1/ai/status', { reqOpts: opts }),
+      getSettings: (opts) =>
+        this.request<AiSettingsDTO>('GET', '/v1/admin/ai/settings', {
+          authKind: 'admin',
+          reqOpts: opts,
+        }),
+      updateSettings: (dto, opts) =>
+        this.request<AiSettingsDTO>('PUT', '/v1/admin/ai/settings', {
+          authKind: 'admin',
+          body: dto,
+          reqOpts: opts,
+        }),
+      getProposal: (id, opts) =>
+        this.request<AiProposalDTO>('GET', `/v1/admin/ai/proposals/${encodeURIComponent(id)}`, {
+          authKind: 'admin',
+          reqOpts: opts,
+        }),
+      confirmProposal: (id, opts) =>
+        this.request<AiProposalConfirmResultDTO>(
+          'POST',
+          `/v1/admin/ai/proposals/${encodeURIComponent(id)}/confirm`,
+          { authKind: 'admin', body: {}, reqOpts: opts },
+        ),
+      cancelProposal: (id, opts) =>
+        this.request<{ proposalId: string; status: 'cancelled' }>(
+          'DELETE',
+          `/v1/admin/ai/proposals/${encodeURIComponent(id)}`,
+          { authKind: 'admin', reqOpts: opts },
+        ),
     };
 
     this.fees = {

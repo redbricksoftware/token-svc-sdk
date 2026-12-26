@@ -93,6 +93,8 @@ export class TokenSvcClient {
     meters;
     plans;
     entitlements;
+    features;
+    ai;
     fees;
     caps;
     billingTargets;
@@ -385,6 +387,48 @@ export class TokenSvcClient {
                 authKind: 'org',
                 reqOpts: opts,
             }),
+        };
+        this.features = {
+            list: (opts) => this.request('GET', '/v1/admin/features', {
+                authKind: 'admin',
+                reqOpts: opts,
+            }),
+            get: (id, opts) => this.request('GET', `/v1/admin/features/${encodeURIComponent(id)}`, {
+                authKind: 'admin',
+                reqOpts: opts,
+            }),
+            create: (dto, opts) => this.request('POST', '/v1/admin/features', {
+                authKind: 'admin',
+                body: dto,
+                reqOpts: opts,
+            }),
+            update: (id, dto, opts) => this.request('PATCH', `/v1/admin/features/${encodeURIComponent(id)}`, {
+                authKind: 'admin',
+                body: dto,
+                reqOpts: opts,
+            }),
+            delete: (id, opts) => this.request('DELETE', `/v1/admin/features/${encodeURIComponent(id)}`, {
+                authKind: 'admin',
+                reqOpts: opts,
+            }),
+        };
+        this.ai = {
+            status: (opts) => this.request('GET', '/v1/ai/status', { reqOpts: opts }),
+            getSettings: (opts) => this.request('GET', '/v1/admin/ai/settings', {
+                authKind: 'admin',
+                reqOpts: opts,
+            }),
+            updateSettings: (dto, opts) => this.request('PUT', '/v1/admin/ai/settings', {
+                authKind: 'admin',
+                body: dto,
+                reqOpts: opts,
+            }),
+            getProposal: (id, opts) => this.request('GET', `/v1/admin/ai/proposals/${encodeURIComponent(id)}`, {
+                authKind: 'admin',
+                reqOpts: opts,
+            }),
+            confirmProposal: (id, opts) => this.request('POST', `/v1/admin/ai/proposals/${encodeURIComponent(id)}/confirm`, { authKind: 'admin', body: {}, reqOpts: opts }),
+            cancelProposal: (id, opts) => this.request('DELETE', `/v1/admin/ai/proposals/${encodeURIComponent(id)}`, { authKind: 'admin', reqOpts: opts }),
         };
         this.fees = {
             list: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/fee-schedules`, { reqOpts: opts }),

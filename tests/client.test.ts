@@ -616,4 +616,49 @@ describe('TokenSvcClient', () => {
     ctrl.abort(new Error('cancelled'));
     await expect(client.health.readyz({ signal: ctrl.signal })).rejects.toThrow();
   });
+
+  it('supports features CRUD and ai status/settings/proposals helpers', async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    const mockFetch = jest.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? 'GET' });
+      if (init?.method === 'DELETE' && url.includes('/features/')) {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ ok: true, id: 'id-1', status: 'cancelled' });
+    });
+
+    const client = createTokenSvcClient({
+      baseUrl: 'http://token-svc:3001',
+      adminKey: 'adm_key',
+      fetch: mockFetch,
+    });
+
+    await client.features.list();
+    await client.features.get('f/1');
+    await client.features.create({ key: 'regions', name: 'Regions', valueType: 'multi_select', options: ['us', 'eu'], defaultValue: ['us'] });
+    await client.features.update('f/1', { name: 'Regions v2' });
+    await client.features.delete('f/1');
+
+    await client.ai.status();
+    await client.ai.getSettings();
+    await client.ai.updateSettings({ enabled: true, provider: 'openai', model: 'gpt-4o-mini' });
+    await client.ai.getProposal('p/1');
+    await client.ai.confirmProposal('p/1');
+    await client.ai.cancelProposal('p/1');
+
+    expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
+      'GET /v1/admin/features',
+      'GET /v1/admin/features/f%2F1',
+      'POST /v1/admin/features',
+      'PATCH /v1/admin/features/f%2F1',
+      'DELETE /v1/admin/features/f%2F1',
+      'GET /v1/ai/status',
+      'GET /v1/admin/ai/settings',
+      'PUT /v1/admin/ai/settings',
+      'GET /v1/admin/ai/proposals/p%2F1',
+      'POST /v1/admin/ai/proposals/p%2F1/confirm',
+      'DELETE /v1/admin/ai/proposals/p%2F1',
+    ]);
+  });
 });
