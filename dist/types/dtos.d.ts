@@ -1,4 +1,4 @@
-import type { ApiKeyClassENUM, ApiKeyScopeModeENUM, BillingModeENUM, BillingSubmissionStatusENUM, BillingTargetCadenceENUM, BillingTargetTypeENUM, ChargeCadenceENUM, ChargeKindENUM, CreditBillingPeriodENUM, CreditCapWindowENUM, CreditGrantSourceENUM, CreditOutagePolicyENUM, CreditOverageStatusENUM, CreditRateCardStatusENUM, MappingTransformENUM, MeterAggregationENUM, MeterCapWindowENUM, MeterEventSourceENUM, MeterRateCardStatusENUM, OrgBillingModeENUM, OrgCreditPoolModeENUM, PricingModelENUM, TokenApiKeyScopeENUM, TokenBillingExportStatusENUM, TokenBudgetBlockerENUM, WebhookDeliveryStatusENUM, WebhookEventTypeENUM } from './enums.js';
+import type { ApiKeyClassENUM, ApiKeyScopeModeENUM, BillingModeENUM, BillingSubmissionStatusENUM, BillingTargetCadenceENUM, BillingTargetTypeENUM, ChargeCadenceENUM, ChargeKindENUM, CreditBillingPeriodENUM, CreditCapWindowENUM, CreditGrantSourceENUM, CreditOutagePolicyENUM, CreditOverageStatusENUM, CreditRateCardStatusENUM, DiscountCompoundModeENUM, DiscountCreditImpactENUM, DiscountDurationTypeENUM, DiscountScopeTypeENUM, DiscountStackingModeENUM, DiscountTypeENUM, MappingTransformENUM, MeterAggregationENUM, MeterCapWindowENUM, MeterEventSourceENUM, MeterRateCardStatusENUM, OrgBillingModeENUM, OrgCreditPoolModeENUM, OrgDiscountStatusENUM, PricingModelENUM, TokenApiKeyScopeENUM, TokenBillingExportStatusENUM, TokenBudgetBlockerENUM, WebhookDeliveryStatusENUM, WebhookEventTypeENUM } from './enums.js';
 export interface HealthStatusDTO {
     status: string;
 }
@@ -863,6 +863,7 @@ export interface MeterDTO {
     unit: string;
     aggregation: MeterAggregationENUM;
     description: string | null;
+    featureKey?: string | null;
     isActive: boolean;
     createdAt: string;
     updatedAt: string;
@@ -873,11 +874,13 @@ export interface CreateMeterDTO {
     unit: string;
     aggregation: MeterAggregationENUM;
     description?: string;
+    featureKey?: string | null;
 }
 export interface UpdateMeterDTO {
     displayName?: string;
     unit?: string;
     description?: string | null;
+    featureKey?: string | null;
     isActive?: boolean;
 }
 export interface PricingTierDTO {
@@ -1022,6 +1025,7 @@ export interface OrgFeeScheduleDTO {
     name: string;
     amountCents: string;
     currency: string;
+    featureKey?: string | null;
     effectiveFrom: string;
     effectiveTo: string | null;
     isActive: boolean;
@@ -1035,17 +1039,39 @@ export interface CreateOrgFeeScheduleDTO {
     name: string;
     amountCents: string;
     currency?: string;
+    featureKey?: string | null;
     effectiveFrom: string;
     effectiveTo?: string | null;
 }
 export interface UpdateOrgFeeScheduleDTO {
     name?: string;
     amountCents?: string;
+    featureKey?: string | null;
     effectiveTo?: string | null;
     isActive?: boolean;
 }
+export interface AppliedDiscountLineDTO {
+    orgDiscountId: string;
+    code: string | null;
+    name: string;
+    discountType: DiscountTypeENUM;
+    scopeType: DiscountScopeTypeENUM;
+    amountCents: string;
+    amountUsd: string;
+    bonusQuantityDecimal?: string;
+}
+export interface AppliedDiscountSummaryDTO {
+    orgDiscountId: string;
+    code: string | null;
+    name: string;
+    discountType: DiscountTypeENUM;
+    scopeType: DiscountScopeTypeENUM;
+    totalDiscountCents: string;
+    totalDiscountUsd: string;
+    capReached?: boolean;
+}
 export interface RatedLineItemDTO {
-    kind: 'LLM' | 'METER' | 'BASE_FEE' | 'FLAT_FEE';
+    kind: 'LLM' | 'METER' | 'BASE_FEE' | 'FLAT_FEE' | 'DISCOUNT';
     sku: string;
     name: string;
     unit: string;
@@ -1055,6 +1081,11 @@ export interface RatedLineItemDTO {
     totalCents: string;
     totalUsd: string;
     creditsMicro: string;
+    grossCents?: string;
+    grossUsd?: string;
+    discountCents?: string;
+    discountUsd?: string;
+    appliedDiscounts?: AppliedDiscountLineDTO[];
     metadata?: Record<string, unknown>;
 }
 export interface OrgPeriodRatingSummaryDTO {
@@ -1065,6 +1096,11 @@ export interface OrgPeriodRatingSummaryDTO {
     to: string;
     totalCents: string;
     totalUsd: string;
+    subtotalGrossCents?: string;
+    subtotalGrossUsd?: string;
+    totalDiscountCents?: string;
+    totalDiscountUsd?: string;
+    discountBreakdown?: AppliedDiscountSummaryDTO[];
     totalCreditsMicro: string;
     lines: RatedLineItemDTO[];
     billedHereCostCents?: string;
@@ -1153,6 +1189,7 @@ export interface StripeTargetConfigDTO {
     stripeCustomerId: string;
     meterEventMap?: Record<string, string>;
     valueScale?: number;
+    discountPresentation?: 'NET_LINES' | 'SEPARATE_DISCOUNT_ITEMS';
 }
 export type BillingTargetConfigDTO = CsvTargetConfigDTO | HttpMappedTargetConfigDTO | StripeTargetConfigDTO;
 export interface BillingTargetDTO {
@@ -1242,6 +1279,7 @@ export interface PlanFeeDefaultDTO {
     name: string;
     amountCents: string;
     currency?: string;
+    featureKey?: string | null;
 }
 export interface PlanMeterCapDefaultDTO {
     meterSlug: string;
@@ -1303,6 +1341,8 @@ export interface AssignOrgPlanDTO {
     effectiveFrom?: string;
     applyDefaults?: boolean;
     entitlementOverrides?: Record<string, EntitlementValue>;
+    discounts?: AssignOrgDiscountInputDTO[];
+    preserveExistingDiscounts?: boolean;
 }
 export interface OrgMeterCapEntitlementDTO {
     capId: string;
@@ -1414,6 +1454,8 @@ export interface CrossOrgRatingRowDTO {
     llmTotalCents: string;
     meterTotalCents: string;
     feeTotalCents: string;
+    grossTotalCents?: string;
+    discountTotalCents?: string;
     totalCents: string;
     totalUsd: string;
     totalCreditsMicro: string;
@@ -1426,8 +1468,201 @@ export interface CrossOrgRatingSummaryDTO {
     llmTotalCents: string;
     meterTotalCents: string;
     feeTotalCents: string;
+    grossTotalCents?: string;
+    discountTotalCents?: string;
     totalCents: string;
     totalUsd: string;
     totalCreditsMicro: string;
     orgs: CrossOrgRatingRowDTO[];
+}
+export interface DiscountScopeTargetsDTO {
+    meterSlugs?: string[];
+    dimensionKey?: string | null;
+    dimensionValue?: string | null;
+    feeSkus?: string[];
+    feeKind?: ChargeKindENUM | null;
+    llmSlug?: string | null;
+    modelSlug?: string | null;
+    featureKeys?: string[];
+    sourceOrgIds?: string[];
+}
+export interface DiscountTemplateDTO {
+    id: string;
+    code: string;
+    name: string;
+    description: string | null;
+    discountType: DiscountTypeENUM;
+    percentBps: number | null;
+    amountCents: string | null;
+    bonusQuantityMicro: string | null;
+    overrideUnitPriceMicroCents: string | null;
+    currency: string;
+    scopeType: DiscountScopeTypeENUM;
+    scopeTargets: DiscountScopeTargetsDTO;
+    maxDiscountCentsPerPeriod: string | null;
+    maxTotalDiscountCents: string | null;
+    minSubtotalCents: string | null;
+    stackingMode: DiscountStackingModeENUM;
+    compoundMode: DiscountCompoundModeENUM;
+    applyOrder: number;
+    appliesToCustomRates: boolean;
+    creditImpact: DiscountCreditImpactENUM;
+    durationType: DiscountDurationTypeENUM;
+    durationPeriods: number | null;
+    eligiblePlanSlugs: string[] | null;
+    isActive: boolean;
+    createdAt: string;
+    updatedAt: string;
+}
+export interface CreateDiscountTemplateDTO {
+    code: string;
+    name: string;
+    description?: string | null;
+    discountType: DiscountTypeENUM;
+    percentBps?: number | null;
+    amountCents?: string | null;
+    bonusQuantityMicro?: string | null;
+    overrideUnitPriceMicroCents?: string | null;
+    currency?: string;
+    scopeType: DiscountScopeTypeENUM;
+    scopeTargets?: DiscountScopeTargetsDTO;
+    maxDiscountCentsPerPeriod?: string | null;
+    maxTotalDiscountCents?: string | null;
+    minSubtotalCents?: string | null;
+    stackingMode?: DiscountStackingModeENUM;
+    compoundMode?: DiscountCompoundModeENUM;
+    applyOrder?: number;
+    appliesToCustomRates?: boolean;
+    creditImpact?: DiscountCreditImpactENUM;
+    durationType?: DiscountDurationTypeENUM;
+    durationPeriods?: number | null;
+    eligiblePlanSlugs?: string[] | null;
+    isActive?: boolean;
+}
+export interface UpdateDiscountTemplateDTO {
+    name?: string;
+    description?: string | null;
+    percentBps?: number | null;
+    amountCents?: string | null;
+    bonusQuantityMicro?: string | null;
+    overrideUnitPriceMicroCents?: string | null;
+    scopeTargets?: DiscountScopeTargetsDTO;
+    maxDiscountCentsPerPeriod?: string | null;
+    maxTotalDiscountCents?: string | null;
+    minSubtotalCents?: string | null;
+    stackingMode?: DiscountStackingModeENUM;
+    compoundMode?: DiscountCompoundModeENUM;
+    applyOrder?: number;
+    appliesToCustomRates?: boolean;
+    creditImpact?: DiscountCreditImpactENUM;
+    durationType?: DiscountDurationTypeENUM;
+    durationPeriods?: number | null;
+    eligiblePlanSlugs?: string[] | null;
+    isActive?: boolean;
+}
+export interface OrgDiscountDTO {
+    id: string;
+    orgId: string;
+    templateId: string | null;
+    planAssignmentId: string | null;
+    keepOnPlanChange: boolean;
+    code: string | null;
+    name: string;
+    description: string | null;
+    discountType: DiscountTypeENUM;
+    percentBps: number | null;
+    amountCents: string | null;
+    bonusQuantityMicro: string | null;
+    overrideUnitPriceMicroCents: string | null;
+    currency: string;
+    scopeType: DiscountScopeTypeENUM;
+    scopeTargets: DiscountScopeTargetsDTO;
+    maxDiscountCentsPerPeriod: string | null;
+    maxTotalDiscountCents: string | null;
+    minSubtotalCents: string | null;
+    stackingMode: DiscountStackingModeENUM;
+    compoundMode: DiscountCompoundModeENUM;
+    applyOrder: number;
+    appliesToCustomRates: boolean;
+    creditImpact: DiscountCreditImpactENUM;
+    durationType: DiscountDurationTypeENUM;
+    durationPeriods: number | null;
+    effectiveFrom: string;
+    effectiveTo: string | null;
+    status: OrgDiscountStatusENUM;
+    reason: string | null;
+    externalRef: string | null;
+    createdBy: string | null;
+    revokedAt: string | null;
+    revokedBy: string | null;
+    revokedReason: string | null;
+    lifetimeAppliedCents?: string;
+    createdAt: string;
+    updatedAt: string;
+}
+export interface AssignOrgDiscountInputDTO {
+    templateId?: string;
+    templateCode?: string;
+    code?: string | null;
+    name?: string;
+    description?: string | null;
+    discountType?: DiscountTypeENUM;
+    percentBps?: number | null;
+    amountCents?: string | null;
+    bonusQuantityMicro?: string | null;
+    overrideUnitPriceMicroCents?: string | null;
+    currency?: string;
+    scopeType?: DiscountScopeTypeENUM;
+    scopeTargets?: DiscountScopeTargetsDTO;
+    maxDiscountCentsPerPeriod?: string | null;
+    maxTotalDiscountCents?: string | null;
+    minSubtotalCents?: string | null;
+    stackingMode?: DiscountStackingModeENUM;
+    compoundMode?: DiscountCompoundModeENUM;
+    applyOrder?: number;
+    appliesToCustomRates?: boolean;
+    creditImpact?: DiscountCreditImpactENUM;
+    durationType?: DiscountDurationTypeENUM;
+    durationPeriods?: number | null;
+    effectiveFrom?: string;
+    effectiveTo?: string | null;
+    keepOnPlanChange?: boolean;
+    reason?: string | null;
+    externalRef?: string | null;
+}
+export interface CreateOrgDiscountDTO extends AssignOrgDiscountInputDTO {
+    planAssignmentId?: string | null;
+}
+export interface UpdateOrgDiscountDTO {
+    name?: string;
+    description?: string | null;
+    status?: OrgDiscountStatusENUM.ACTIVE | OrgDiscountStatusENUM.PAUSED;
+    effectiveTo?: string | null;
+    durationPeriods?: number | null;
+    maxDiscountCentsPerPeriod?: string | null;
+    maxTotalDiscountCents?: string | null;
+    keepOnPlanChange?: boolean;
+    reason?: string | null;
+    externalRef?: string | null;
+}
+export interface RevokeOrgDiscountDTO {
+    reason?: string;
+}
+export interface OrgDiscountApplicationDTO {
+    id: string;
+    orgId: string;
+    orgDiscountId: string;
+    periodStart: string;
+    periodEnd: string;
+    targetSku: string;
+    grossCents: string;
+    discountCents: string;
+    netCents: string;
+    submissionId: string | null;
+    createdAt: string;
+}
+export interface PreviewOrgDiscountsRequestDTO {
+    from: string;
+    to: string;
+    candidateDiscounts?: AssignOrgDiscountInputDTO[];
 }

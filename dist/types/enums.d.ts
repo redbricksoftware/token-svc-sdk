@@ -129,6 +129,8 @@ export declare enum WebhookEventTypeENUM {
     METER_THRESHOLD_REACHED = "meter.threshold_reached",
     METER_SOFT_CAP_REACHED = "meter.soft_cap_reached",
     METER_HARD_CAP_REACHED = "meter.hard_cap_reached",
+    DISCOUNT_EXPIRING_SOON = "discount.expiring_soon",
+    DISCOUNT_CAP_REACHED = "discount.cap_reached",
     WEBHOOK_TEST = "webhook.test"
 }
 export declare enum WebhookDeliveryStatusENUM {
@@ -162,4 +164,47 @@ export declare enum ApiKeyScopeModeENUM {
     SINGLE_ORG = "single_org",
     ORG_SUBTREE = "org_subtree",
     PLATFORM = "platform"
+}
+export declare enum DiscountTypeENUM {
+    PERCENTAGE = "PERCENTAGE",
+    FIXED_AMOUNT = "FIXED_AMOUNT",
+    BONUS_UNITS = "BONUS_UNITS",
+    FIXED_UNIT_PRICE = "FIXED_UNIT_PRICE"
+}
+export declare enum DiscountScopeTypeENUM {
+    ALL_CHARGES = "ALL_CHARGES",
+    ALL_METERS = "ALL_METERS",
+    METER = "METER",
+    ALL_FEES = "ALL_FEES",
+    FEE_SKU = "FEE_SKU",
+    FEE_KIND = "FEE_KIND",
+    ALL_LLM = "ALL_LLM",
+    LLM_MODEL = "LLM_MODEL",
+    FEATURE_TAG = "FEATURE_TAG",
+    CREDIT_OVERAGE = "CREDIT_OVERAGE"
+}
+export declare enum DiscountStackingModeENUM {
+    STACKABLE = "STACKABLE",
+    EXCLUSIVE = "EXCLUSIVE",
+    BEST_ONLY = "BEST_ONLY"
+}
+export declare enum DiscountCompoundModeENUM {
+    COMPOUND = "COMPOUND",
+    ADDITIVE = "ADDITIVE"
+}
+export declare enum DiscountDurationTypeENUM {
+    FOREVER = "FOREVER",
+    FIXED_PERIODS = "FIXED_PERIODS",
+    DATE_RANGE = "DATE_RANGE",
+    ONE_TIME = "ONE_TIME"
+}
+export declare enum DiscountCreditImpactENUM {
+    BILLING_ONLY = "BILLING_ONLY",
+    REDUCE_CREDITS = "REDUCE_CREDITS"
+}
+export declare enum OrgDiscountStatusENUM {
+    ACTIVE = "ACTIVE",
+    PAUSED = "PAUSED",
+    EXPIRED = "EXPIRED",
+    REVOKED = "REVOKED"
 }

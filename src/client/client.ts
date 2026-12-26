@@ -5,6 +5,7 @@ import type {
   AiStatusDTO,
   UpdateAiSettingsDTO,
 } from '../types/ai.js';
+import type { OrgDiscountStatusENUM } from '../types/enums.js';
 import type {
   ApiKeyRowDTO,
   AssignOrgPlanDTO,
@@ -19,12 +20,14 @@ import type {
   CreateBillingTargetDTO,
   CreateCreditGrantDTO,
   CreateCreditRateCardDTO,
+  CreateDiscountTemplateDTO,
   CreateFeatureDefinitionDTO,
   CreateLlmDTO,
   CreateMeterDTO,
   CreateMeterRateCardDTO,
   CreateModelDTO,
   CreateOrgApiKeyDTO,
+  CreateOrgDiscountDTO,
   CreateOrgDTO,
   CreateOrgFeeScheduleDTO,
   CreateOrgMeterCapDTO,
@@ -47,6 +50,7 @@ import type {
   CrossOrgRatingSummaryParams,
   CursorPageParams,
   DailyUsageRollupResponseDTO,
+  DiscountTemplateDTO,
   ExtendCreditRequestDTO,
   ExtendCreditResponseDTO,
   FeatureDefinitionDTO,
@@ -76,6 +80,8 @@ import type {
   ModelPriceRowDTO,
   OrgApiKeyIssuedDTO,
   OrgDescendantRowDTO,
+  OrgDiscountApplicationDTO,
+  OrgDiscountDTO,
   OrgEncryptionKeyStatusDTO,
   OrgEntitlementsSnapshotDTO,
   OrgFeeScheduleDTO,
@@ -97,6 +103,7 @@ import type {
   PostUsageDTO,
   PreviewBillingTargetDTO,
   PreviewBillingTargetResponseDTO,
+  PreviewOrgDiscountsRequestDTO,
   PublicLlmDTO,
   PublicModelDTO,
   PublishCreditRateCardDTO,
@@ -107,6 +114,7 @@ import type {
   ReparentOrgDTO,
   ReserveCreditRequestDTO,
   ReserveCreditResponseDTO,
+  RevokeOrgDiscountDTO,
   SetCreditMeteringDTO,
   SetCreditPegDTO,
   SetModelPriceDTO,
@@ -120,8 +128,10 @@ import type {
   UpdateBillingTargetDTO,
   UpdateCreditPolicyDTO,
   UpdateCreditRateCardDTO,
+  UpdateDiscountTemplateDTO,
   UpdateFeatureDefinitionDTO,
   UpdateMeterDTO,
+  UpdateOrgDiscountDTO,
   UpdateOrgDTO,
   UpdateOrgFeeScheduleDTO,
   UpdateOrgMeterCapDTO,
@@ -380,6 +390,21 @@ export class TokenSvcClient {
     create: (dto: CreateFeatureDefinitionDTO, opts?: TokenSvcRequestOptions) => Promise<FeatureDefinitionDTO>;
     update: (id: string, dto: UpdateFeatureDefinitionDTO, opts?: TokenSvcRequestOptions) => Promise<FeatureDefinitionDTO>;
     delete: (id: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+  };
+
+  readonly discounts: {
+    list: (params?: { isActive?: boolean }, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<DiscountTemplateDTO>>;
+    get: (id: string, opts?: TokenSvcRequestOptions) => Promise<DiscountTemplateDTO>;
+    create: (dto: CreateDiscountTemplateDTO, opts?: TokenSvcRequestOptions) => Promise<DiscountTemplateDTO>;
+    update: (id: string, dto: UpdateDiscountTemplateDTO, opts?: TokenSvcRequestOptions) => Promise<DiscountTemplateDTO>;
+    delete: (id: string, opts?: TokenSvcRequestOptions) => Promise<void>;
+    listForOrg: (orgId: string, params?: { status?: OrgDiscountStatusENUM }, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<OrgDiscountDTO>>;
+    listOrgOwn: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<OrgDiscountDTO>>;
+    assignToOrg: (orgId: string, dto: CreateOrgDiscountDTO, opts?: TokenSvcRequestOptions) => Promise<OrgDiscountDTO>;
+    updateForOrg: (orgId: string, discountId: string, dto: UpdateOrgDiscountDTO, opts?: TokenSvcRequestOptions) => Promise<OrgDiscountDTO>;
+    revokeForOrg: (orgId: string, discountId: string, dto?: RevokeOrgDiscountDTO, opts?: TokenSvcRequestOptions) => Promise<OrgDiscountDTO>;
+    listApplications: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<OrgDiscountApplicationDTO>>;
+    previewForOrg: (orgId: string, dto: PreviewOrgDiscountsRequestDTO, opts?: TokenSvcRequestOptions) => Promise<OrgPeriodRatingSummaryDTO>;
   };
 
   readonly ai: {
@@ -1027,6 +1052,101 @@ export class TokenSvcClient {
           authKind: 'admin',
           reqOpts: opts,
         }),
+    };
+
+    this.discounts = {
+      list: (params, opts) =>
+        this.request<PageResultDTO<DiscountTemplateDTO>>('GET', '/v1/admin/discounts', {
+          authKind: 'admin',
+          query: params?.isActive !== undefined ? { isActive: String(params.isActive) } : undefined,
+          reqOpts: opts,
+        }),
+      get: (id, opts) =>
+        this.request<DiscountTemplateDTO>('GET', `/v1/admin/discounts/${encodeURIComponent(id)}`, {
+          authKind: 'admin',
+          reqOpts: opts,
+        }),
+      create: (dto, opts) =>
+        this.request<DiscountTemplateDTO>('POST', '/v1/admin/discounts', {
+          authKind: 'admin',
+          body: dto,
+          reqOpts: opts,
+        }),
+      update: (id, dto, opts) =>
+        this.request<DiscountTemplateDTO>('PATCH', `/v1/admin/discounts/${encodeURIComponent(id)}`, {
+          authKind: 'admin',
+          body: dto,
+          reqOpts: opts,
+        }),
+      delete: (id, opts) =>
+        this.request<void>('DELETE', `/v1/admin/discounts/${encodeURIComponent(id)}`, {
+          authKind: 'admin',
+          reqOpts: opts,
+        }),
+      listForOrg: (orgId, params, opts) =>
+        this.request<PageResultDTO<OrgDiscountDTO>>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/discounts`,
+          {
+            authKind: 'admin',
+            query: params?.status ? { status: params.status } : undefined,
+            reqOpts: opts,
+          },
+        ),
+      listOrgOwn: (opts) =>
+        this.request<PageResultDTO<OrgDiscountDTO>>('GET', '/v1/discounts', {
+          authKind: 'org',
+          reqOpts: opts,
+        }),
+      assignToOrg: (orgId, dto, opts) =>
+        this.request<OrgDiscountDTO>(
+          'POST',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/discounts`,
+          {
+            authKind: 'admin',
+            body: dto,
+            reqOpts: opts,
+          },
+        ),
+      updateForOrg: (orgId, discountId, dto, opts) =>
+        this.request<OrgDiscountDTO>(
+          'PATCH',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/discounts/${encodeURIComponent(discountId)}`,
+          {
+            authKind: 'admin',
+            body: dto,
+            reqOpts: opts,
+          },
+        ),
+      revokeForOrg: (orgId, discountId, dto, opts) =>
+        this.request<OrgDiscountDTO>(
+          'POST',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/discounts/${encodeURIComponent(discountId)}/revoke`,
+          {
+            authKind: 'admin',
+            body: dto ?? {},
+            reqOpts: opts,
+          },
+        ),
+      listApplications: (orgId, opts) =>
+        this.request<PageResultDTO<OrgDiscountApplicationDTO>>(
+          'GET',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/discount-applications`,
+          {
+            authKind: 'admin',
+            reqOpts: opts,
+          },
+        ),
+      previewForOrg: (orgId, dto, opts) =>
+        this.request<OrgPeriodRatingSummaryDTO>(
+          'POST',
+          `/v1/admin/organizations/${encodeURIComponent(orgId)}/discounts/preview`,
+          {
+            authKind: 'admin',
+            body: dto,
+            reqOpts: opts,
+          },
+        ),
     };
 
     this.ai = {

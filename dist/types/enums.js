@@ -151,6 +151,8 @@ export var WebhookEventTypeENUM;
     WebhookEventTypeENUM["METER_THRESHOLD_REACHED"] = "meter.threshold_reached";
     WebhookEventTypeENUM["METER_SOFT_CAP_REACHED"] = "meter.soft_cap_reached";
     WebhookEventTypeENUM["METER_HARD_CAP_REACHED"] = "meter.hard_cap_reached";
+    WebhookEventTypeENUM["DISCOUNT_EXPIRING_SOON"] = "discount.expiring_soon";
+    WebhookEventTypeENUM["DISCOUNT_CAP_REACHED"] = "discount.cap_reached";
     WebhookEventTypeENUM["WEBHOOK_TEST"] = "webhook.test";
 })(WebhookEventTypeENUM || (WebhookEventTypeENUM = {}));
 export var WebhookDeliveryStatusENUM;
@@ -192,3 +194,53 @@ export var ApiKeyScopeModeENUM;
     ApiKeyScopeModeENUM["ORG_SUBTREE"] = "org_subtree";
     ApiKeyScopeModeENUM["PLATFORM"] = "platform";
 })(ApiKeyScopeModeENUM || (ApiKeyScopeModeENUM = {}));
+export var DiscountTypeENUM;
+(function (DiscountTypeENUM) {
+    DiscountTypeENUM["PERCENTAGE"] = "PERCENTAGE";
+    DiscountTypeENUM["FIXED_AMOUNT"] = "FIXED_AMOUNT";
+    DiscountTypeENUM["BONUS_UNITS"] = "BONUS_UNITS";
+    DiscountTypeENUM["FIXED_UNIT_PRICE"] = "FIXED_UNIT_PRICE";
+})(DiscountTypeENUM || (DiscountTypeENUM = {}));
+export var DiscountScopeTypeENUM;
+(function (DiscountScopeTypeENUM) {
+    DiscountScopeTypeENUM["ALL_CHARGES"] = "ALL_CHARGES";
+    DiscountScopeTypeENUM["ALL_METERS"] = "ALL_METERS";
+    DiscountScopeTypeENUM["METER"] = "METER";
+    DiscountScopeTypeENUM["ALL_FEES"] = "ALL_FEES";
+    DiscountScopeTypeENUM["FEE_SKU"] = "FEE_SKU";
+    DiscountScopeTypeENUM["FEE_KIND"] = "FEE_KIND";
+    DiscountScopeTypeENUM["ALL_LLM"] = "ALL_LLM";
+    DiscountScopeTypeENUM["LLM_MODEL"] = "LLM_MODEL";
+    DiscountScopeTypeENUM["FEATURE_TAG"] = "FEATURE_TAG";
+    DiscountScopeTypeENUM["CREDIT_OVERAGE"] = "CREDIT_OVERAGE";
+})(DiscountScopeTypeENUM || (DiscountScopeTypeENUM = {}));
+export var DiscountStackingModeENUM;
+(function (DiscountStackingModeENUM) {
+    DiscountStackingModeENUM["STACKABLE"] = "STACKABLE";
+    DiscountStackingModeENUM["EXCLUSIVE"] = "EXCLUSIVE";
+    DiscountStackingModeENUM["BEST_ONLY"] = "BEST_ONLY";
+})(DiscountStackingModeENUM || (DiscountStackingModeENUM = {}));
+export var DiscountCompoundModeENUM;
+(function (DiscountCompoundModeENUM) {
+    DiscountCompoundModeENUM["COMPOUND"] = "COMPOUND";
+    DiscountCompoundModeENUM["ADDITIVE"] = "ADDITIVE";
+})(DiscountCompoundModeENUM || (DiscountCompoundModeENUM = {}));
+export var DiscountDurationTypeENUM;
+(function (DiscountDurationTypeENUM) {
+    DiscountDurationTypeENUM["FOREVER"] = "FOREVER";
+    DiscountDurationTypeENUM["FIXED_PERIODS"] = "FIXED_PERIODS";
+    DiscountDurationTypeENUM["DATE_RANGE"] = "DATE_RANGE";
+    DiscountDurationTypeENUM["ONE_TIME"] = "ONE_TIME";
+})(DiscountDurationTypeENUM || (DiscountDurationTypeENUM = {}));
+export var DiscountCreditImpactENUM;
+(function (DiscountCreditImpactENUM) {
+    DiscountCreditImpactENUM["BILLING_ONLY"] = "BILLING_ONLY";
+    DiscountCreditImpactENUM["REDUCE_CREDITS"] = "REDUCE_CREDITS";
+})(DiscountCreditImpactENUM || (DiscountCreditImpactENUM = {}));
+export var OrgDiscountStatusENUM;
+(function (OrgDiscountStatusENUM) {
+    OrgDiscountStatusENUM["ACTIVE"] = "ACTIVE";
+    OrgDiscountStatusENUM["PAUSED"] = "PAUSED";
+    OrgDiscountStatusENUM["EXPIRED"] = "EXPIRED";
+    OrgDiscountStatusENUM["REVOKED"] = "REVOKED";
+})(OrgDiscountStatusENUM || (OrgDiscountStatusENUM = {}));

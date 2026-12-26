@@ -94,6 +94,7 @@ export class TokenSvcClient {
     plans;
     entitlements;
     features;
+    discounts;
     ai;
     fees;
     caps;
@@ -431,6 +432,64 @@ export class TokenSvcClient {
             }),
             delete: (id, opts) => this.request('DELETE', `/v1/admin/features/${encodeURIComponent(id)}`, {
                 authKind: 'admin',
+                reqOpts: opts,
+            }),
+        };
+        this.discounts = {
+            list: (params, opts) => this.request('GET', '/v1/admin/discounts', {
+                authKind: 'admin',
+                query: params?.isActive !== undefined ? { isActive: String(params.isActive) } : undefined,
+                reqOpts: opts,
+            }),
+            get: (id, opts) => this.request('GET', `/v1/admin/discounts/${encodeURIComponent(id)}`, {
+                authKind: 'admin',
+                reqOpts: opts,
+            }),
+            create: (dto, opts) => this.request('POST', '/v1/admin/discounts', {
+                authKind: 'admin',
+                body: dto,
+                reqOpts: opts,
+            }),
+            update: (id, dto, opts) => this.request('PATCH', `/v1/admin/discounts/${encodeURIComponent(id)}`, {
+                authKind: 'admin',
+                body: dto,
+                reqOpts: opts,
+            }),
+            delete: (id, opts) => this.request('DELETE', `/v1/admin/discounts/${encodeURIComponent(id)}`, {
+                authKind: 'admin',
+                reqOpts: opts,
+            }),
+            listForOrg: (orgId, params, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/discounts`, {
+                authKind: 'admin',
+                query: params?.status ? { status: params.status } : undefined,
+                reqOpts: opts,
+            }),
+            listOrgOwn: (opts) => this.request('GET', '/v1/discounts', {
+                authKind: 'org',
+                reqOpts: opts,
+            }),
+            assignToOrg: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/discounts`, {
+                authKind: 'admin',
+                body: dto,
+                reqOpts: opts,
+            }),
+            updateForOrg: (orgId, discountId, dto, opts) => this.request('PATCH', `/v1/admin/organizations/${encodeURIComponent(orgId)}/discounts/${encodeURIComponent(discountId)}`, {
+                authKind: 'admin',
+                body: dto,
+                reqOpts: opts,
+            }),
+            revokeForOrg: (orgId, discountId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/discounts/${encodeURIComponent(discountId)}/revoke`, {
+                authKind: 'admin',
+                body: dto ?? {},
+                reqOpts: opts,
+            }),
+            listApplications: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/discount-applications`, {
+                authKind: 'admin',
+                reqOpts: opts,
+            }),
+            previewForOrg: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/discounts/preview`, {
+                authKind: 'admin',
+                body: dto,
                 reqOpts: opts,
             }),
         };
