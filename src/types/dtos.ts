@@ -1,4 +1,6 @@
 import type {
+  ApiKeyClassENUM,
+  ApiKeyScopeModeENUM,
   BillingModeENUM,
   BillingSubmissionStatusENUM,
   BillingTargetCadenceENUM,
@@ -8,6 +10,7 @@ import type {
   CreditBillingPeriodENUM,
   CreditCapWindowENUM,
   CreditGrantSourceENUM,
+  CreditOutagePolicyENUM,
   CreditOverageStatusENUM,
   CreditRateCardStatusENUM,
   MappingTransformENUM,
@@ -15,6 +18,8 @@ import type {
   MeterCapWindowENUM,
   MeterEventSourceENUM,
   MeterRateCardStatusENUM,
+  OrgBillingModeENUM,
+  OrgCreditPoolModeENUM,
   PricingModelENUM,
   TokenApiKeyScopeENUM,
   TokenBillingExportStatusENUM,
@@ -42,9 +47,16 @@ export interface CursorPageParams {
 // --- Organizations ---
 
 export interface CreateOrgDTO {
+  id?: string;
   name: string;
   emailRecipients?: string[];
   currency?: string;
+  parentOrgId?: string | null;
+  billingMode?: OrgBillingModeENUM;
+  creditPoolMode?: OrgCreditPoolModeENUM;
+  erpEntityCode?: string | null;
+  costCenterCode?: string | null;
+  externalBillingId?: string | null;
 }
 
 export interface UpdateOrgDTO {
@@ -53,6 +65,11 @@ export interface UpdateOrgDTO {
   currency?: string;
   isActive?: boolean;
   billingExportDayOfMonth?: number;
+  billingMode?: OrgBillingModeENUM;
+  creditPoolMode?: OrgCreditPoolModeENUM;
+  erpEntityCode?: string | null;
+  costCenterCode?: string | null;
+  externalBillingId?: string | null;
 }
 
 export interface OrgRowDTO {
@@ -62,18 +79,105 @@ export interface OrgRowDTO {
   currency: string;
   isActive: boolean;
   billingExportDayOfMonth: number;
+  parentOrgId?: string | null;
+  rootOrgId?: string;
+  depth?: number;
+  billingMode?: OrgBillingModeENUM;
+  billingOrgId?: string;
+  creditPoolMode?: OrgCreditPoolModeENUM;
+  creditPoolOrgId?: string;
+  erpEntityCode?: string | null;
+  costCenterCode?: string | null;
+  externalBillingId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
+export interface ReparentOrgDTO {
+  parentOrgId: string | null;
+}
+
+export interface OrgDescendantRowDTO {
+  id: string;
+  name: string;
+  parentOrgId: string | null;
+  rootOrgId: string;
+  depth: number;
+  relativeDepth: number;
+  billingMode: OrgBillingModeENUM;
+  billingOrgId: string;
+  creditPoolMode: OrgCreditPoolModeENUM;
+  creditPoolOrgId: string;
+  erpEntityCode: string | null;
+  costCenterCode: string | null;
+  externalBillingId: string | null;
+  isActive: boolean;
+}
+
+export interface OrgTreeNodeDTO extends OrgRowDTO {
+  children: OrgTreeNodeDTO[];
+}
+
+export interface OrgEncryptionKeyStatusDTO {
+  orgId: string;
+  keyVersion: number;
+  kekId: string;
+  status: 'active' | 'rotated' | 'shredded';
+  createdAt: string;
+  rotatedAt: string | null;
+}
+
 // --- API Keys ---
+
+export const ALL_API_KEY_PERMISSIONS = [
+  'usage:write',
+  'usage:read',
+  'meters:write',
+  'meters:read',
+  'credit:reserve',
+  'credit:read',
+  'entitlements:read',
+  'org:manage',
+  'org:keys:manage',
+  'org:caps:write',
+  'org:webhooks:write',
+  'org:exports:read',
+  'org:children:manage',
+  'org:crypto:manage',
+  'catalog:write',
+  'plans:write',
+  'orgs:provision',
+  'billing:submit',
+  'billing:read',
+  'recon:read',
+  'ai:settings:write',
+  'platform:keys:manage',
+] as const;
+
+export type ApiKeyPermission = (typeof ALL_API_KEY_PERMISSIONS)[number];
 
 export interface CreateOrgApiKeyDTO {
   name: string;
+  keyClass?: ApiKeyClassENUM.ORG_RUNTIME | ApiKeyClassENUM.ORG_ADMIN;
+  scopeMode?: ApiKeyScopeModeENUM.SINGLE_ORG | ApiKeyScopeModeENUM.ORG_SUBTREE;
+  permissions?: ApiKeyPermission[];
+  expiresAt?: string | null;
 }
 
 export interface CreateAdminApiKeyDTO {
   name: string;
+  keyClass?: ApiKeyClassENUM.PLATFORM_OPS;
+  permissions?: ApiKeyPermission[];
+  expiresAt?: string | null;
+}
+
+export interface CreateScopedApiKeyDTO {
+  name: string;
+  keyClass: ApiKeyClassENUM;
+  scopeMode: ApiKeyScopeModeENUM;
+  orgId?: string | null;
+  permissions: ApiKeyPermission[];
+  expiresAt?: string | null;
 }
 
 export interface OrgApiKeyIssuedDTO {
@@ -82,6 +186,10 @@ export interface OrgApiKeyIssuedDTO {
   plaintext: string;
   name: string;
   scope: TokenApiKeyScopeENUM;
+  keyClass?: ApiKeyClassENUM;
+  scopeMode?: ApiKeyScopeModeENUM;
+  permissions?: ApiKeyPermission[];
+  expiresAt?: string | null;
   createdAt: string;
 }
 
@@ -91,6 +199,10 @@ export interface ApiKeyRowDTO {
   name: string;
   keyPrefix: string;
   scope: TokenApiKeyScopeENUM;
+  keyClass?: ApiKeyClassENUM;
+  scopeMode?: ApiKeyScopeModeENUM;
+  permissions?: ApiKeyPermission[];
+  expiresAt?: string | null;
   lastUsedAt: string | null;
   revokedAt: string | null;
   createdAt: string;
@@ -419,6 +531,18 @@ export interface UsageBreakdownParams {
   from: string;
   to: string;
   by?: 'VENDOR' | 'MODEL';
+  includeDescendants?: boolean;
+  groupBy?: 'model' | 'org' | 'cost_center' | 'erp_entity';
+}
+
+export interface UsageBreakdownBySourceOrgDTO {
+  orgId: string;
+  orgName: string;
+  erpEntityCode: string | null;
+  costCenterCode: string | null;
+  billingOrgId: string;
+  billingMode: OrgBillingModeENUM;
+  totalCostCents: string;
 }
 
 export interface DailyUsageRollupItemDTO {
@@ -449,6 +573,9 @@ export interface UsageBreakdownResponseDTO {
   from: string;
   to: string;
   by: 'VENDOR' | 'MODEL';
+  billedHereCostCents?: string;
+  billedIndependentlyCostCents?: string;
+  bySourceOrg?: UsageBreakdownBySourceOrgDTO[];
 }
 
 export interface CrossOrgCostSummaryRowDTO {
@@ -583,6 +710,8 @@ export interface CreditPolicyDTO {
   weeklyCutoffCredits?: string | null;
   dailyWarningCredits?: string | null;
   weeklyWarningCredits?: string | null;
+  outagePolicy?: CreditOutagePolicyENUM;
+  degradedCapCreditsMicro?: string | null;
 }
 
 export interface UpdateCreditPolicyDTO {
@@ -597,6 +726,8 @@ export interface UpdateCreditPolicyDTO {
   weeklyCutoffCredits?: string | null;
   dailyWarningCredits?: string | null;
   weeklyWarningCredits?: string | null;
+  outagePolicy?: CreditOutagePolicyENUM;
+  degradedCapCreditsMicro?: string | null;
 }
 
 export interface CreditOverageDTO {
@@ -816,6 +947,30 @@ export interface ExtendCreditResponseDTO {
   extended: boolean;
   status: string;
   expiresAt: string | null;
+}
+
+export interface LeaseCreditRequestDTO {
+  amountCreditsMicro: string;
+  ttlMs?: number;
+  instanceId?: string;
+  idempotencyKey?: string;
+}
+
+export interface LeaseCreditResponseDTO extends ReserveCreditResponseDTO {
+  expiresAt: string | null;
+  leaseTtlMs: number;
+  outagePolicy?: CreditOutagePolicyENUM;
+}
+
+export interface RenewCreditLeaseRequestDTO {
+  spentCreditsMicro: string;
+  nextAmountCreditsMicro?: string;
+  ttlMs?: number;
+}
+
+export interface RenewCreditLeaseResponseDTO extends LeaseCreditResponseDTO {
+  settledStatus: 'consumed' | 'expired' | 'noop';
+  releasedDeltaMicro?: string;
 }
 
 // --- Billing Exports ---
@@ -1119,6 +1274,9 @@ export interface OrgPeriodRatingSummaryDTO {
   totalUsd: string;
   totalCreditsMicro: string;
   lines: RatedLineItemDTO[];
+  billedHereCostCents?: string;
+  billedIndependentlyCostCents?: string;
+  bySourceOrg?: UsageBreakdownBySourceOrgDTO[];
 }
 
 // --- Phase 3: Meter & Dimension Soft/Hard Caps ---
@@ -1422,6 +1580,7 @@ export interface MeterUsageBreakdownParams {
   to: string;
   granularity?: 'day' | 'hour';
   groupBy?: string;
+  includeDescendants?: boolean;
 }
 
 export interface MeterUsageBucketDTO {

@@ -164,3 +164,31 @@ export var MeterBreakdownGranularityENUM;
     MeterBreakdownGranularityENUM["DAY"] = "day";
     MeterBreakdownGranularityENUM["HOUR"] = "hour";
 })(MeterBreakdownGranularityENUM || (MeterBreakdownGranularityENUM = {}));
+export var OrgBillingModeENUM;
+(function (OrgBillingModeENUM) {
+    OrgBillingModeENUM["INDEPENDENT"] = "INDEPENDENT";
+    OrgBillingModeENUM["ROLL_UP_TO_PARENT"] = "ROLL_UP_TO_PARENT";
+})(OrgBillingModeENUM || (OrgBillingModeENUM = {}));
+export var OrgCreditPoolModeENUM;
+(function (OrgCreditPoolModeENUM) {
+    OrgCreditPoolModeENUM["ISOLATED"] = "ISOLATED";
+    OrgCreditPoolModeENUM["SHARED_WITH_PARENT"] = "SHARED_WITH_PARENT";
+})(OrgCreditPoolModeENUM || (OrgCreditPoolModeENUM = {}));
+export var CreditOutagePolicyENUM;
+(function (CreditOutagePolicyENUM) {
+    CreditOutagePolicyENUM["FAIL_CLOSED"] = "FAIL_CLOSED";
+    CreditOutagePolicyENUM["FAIL_OPEN_CAPPED"] = "FAIL_OPEN_CAPPED";
+    CreditOutagePolicyENUM["FAIL_OPEN"] = "FAIL_OPEN";
+})(CreditOutagePolicyENUM || (CreditOutagePolicyENUM = {}));
+export var ApiKeyClassENUM;
+(function (ApiKeyClassENUM) {
+    ApiKeyClassENUM["ORG_RUNTIME"] = "org_runtime";
+    ApiKeyClassENUM["ORG_ADMIN"] = "org_admin";
+    ApiKeyClassENUM["PLATFORM_OPS"] = "platform_ops";
+})(ApiKeyClassENUM || (ApiKeyClassENUM = {}));
+export var ApiKeyScopeModeENUM;
+(function (ApiKeyScopeModeENUM) {
+    ApiKeyScopeModeENUM["SINGLE_ORG"] = "single_org";
+    ApiKeyScopeModeENUM["ORG_SUBTREE"] = "org_subtree";
+    ApiKeyScopeModeENUM["PLATFORM"] = "platform";
+})(ApiKeyScopeModeENUM || (ApiKeyScopeModeENUM = {}));

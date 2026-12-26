@@ -140,3 +140,26 @@ export declare enum MeterBreakdownGranularityENUM {
     DAY = "day",
     HOUR = "hour"
 }
+export declare enum OrgBillingModeENUM {
+    INDEPENDENT = "INDEPENDENT",
+    ROLL_UP_TO_PARENT = "ROLL_UP_TO_PARENT"
+}
+export declare enum OrgCreditPoolModeENUM {
+    ISOLATED = "ISOLATED",
+    SHARED_WITH_PARENT = "SHARED_WITH_PARENT"
+}
+export declare enum CreditOutagePolicyENUM {
+    FAIL_CLOSED = "FAIL_CLOSED",
+    FAIL_OPEN_CAPPED = "FAIL_OPEN_CAPPED",
+    FAIL_OPEN = "FAIL_OPEN"
+}
+export declare enum ApiKeyClassENUM {
+    ORG_RUNTIME = "org_runtime",
+    ORG_ADMIN = "org_admin",
+    PLATFORM_OPS = "platform_ops"
+}
+export declare enum ApiKeyScopeModeENUM {
+    SINGLE_ORG = "single_org",
+    ORG_SUBTREE = "org_subtree",
+    PLATFORM = "platform"
+}

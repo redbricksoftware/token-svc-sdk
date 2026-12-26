@@ -129,6 +129,11 @@ export class TokenSvcClient {
             get: (id, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(id)}`, { reqOpts: opts }),
             create: (dto, opts) => this.request('POST', '/v1/admin/organizations', { body: dto, reqOpts: opts }),
             update: (id, dto, opts) => this.request('PATCH', `/v1/admin/organizations/${encodeURIComponent(id)}`, { body: dto, reqOpts: opts }),
+            reparent: (id, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(id)}/reparent`, { body: dto, reqOpts: opts }),
+            getTree: (id, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(id)}/tree`, { reqOpts: opts }),
+            listDescendants: (id, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(id)}/descendants`, { reqOpts: opts }),
+            getEncryptionKeyStatus: (orgId, opts) => this.request('GET', `/v1/organizations/${encodeURIComponent(orgId)}/encryption-key`, { reqOpts: opts }),
+            rotateEncryptionKey: (orgId, opts) => this.request('POST', `/v1/organizations/${encodeURIComponent(orgId)}/encryption-key/rotate`, { reqOpts: opts }),
             getWebhooks: (orgId, opts) => this.request('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks`, { reqOpts: opts }),
             updateWebhooks: (orgId, dto, opts) => this.request('PUT', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks`, {
                 body: dto,
@@ -167,6 +172,7 @@ export class TokenSvcClient {
             revokeOrgKey: (orgId, keyId, opts) => this.request('DELETE', `/v1/admin/organizations/${encodeURIComponent(orgId)}/api-keys/${encodeURIComponent(keyId)}`, { reqOpts: opts }),
             listAdminKeys: (opts) => this.request('GET', '/v1/admin/api-keys', { reqOpts: opts }),
             createAdminKey: (dto, opts) => this.request('POST', '/v1/admin/api-keys', { body: dto, reqOpts: opts }),
+            createScopedKey: (dto, opts) => this.request('POST', '/v1/admin/api-keys/scoped', { body: dto, reqOpts: opts }),
             revokeAdminKey: (keyId, opts) => this.request('DELETE', `/v1/admin/api-keys/${encodeURIComponent(keyId)}`, { reqOpts: opts }),
         };
         this.catalog = {
@@ -200,7 +206,16 @@ export class TokenSvcClient {
             recordAdmin: (dto, opts) => this.request('POST', '/v1/admin/usage', { body: dto, reqOpts: opts }),
             recordAdminBatch: (dto, opts) => this.request('POST', '/v1/admin/usage/batch', { body: dto, reqOpts: opts }),
             getRollups: (orgId, params, opts) => this.request('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/rollups`, { query: { from: params.from, to: params.to }, reqOpts: opts }),
-            getBreakdown: (orgId, params, opts) => this.request('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/breakdown`, { query: { from: params.from, to: params.to, by: params.by }, reqOpts: opts }),
+            getBreakdown: (orgId, params, opts) => this.request('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/breakdown`, {
+                query: {
+                    from: params.from,
+                    to: params.to,
+                    by: params.by,
+                    includeDescendants: params.includeDescendants !== undefined ? String(params.includeDescendants) : undefined,
+                    groupBy: params.groupBy,
+                },
+                reqOpts: opts,
+            }),
             getCrossOrgCostSummary: (params, opts) => this.request('GET', '/v1/admin/cost/cross-org-summary', {
                 query: params
                     ? {
@@ -246,6 +261,12 @@ export class TokenSvcClient {
             release: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/release`, { body: dto, reqOpts: opts }),
             consume: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/consume`, { body: dto, reqOpts: opts }),
             extend: (orgId, dto, opts) => this.request('POST', `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/extend`, { body: dto, reqOpts: opts }),
+            reserveOrg: (orgId, dto, opts) => this.request('POST', `/v1/organizations/${encodeURIComponent(orgId)}/credit/reserve`, { body: dto, authKind: 'org', reqOpts: opts }),
+            releaseOrg: (orgId, dto, opts) => this.request('POST', `/v1/organizations/${encodeURIComponent(orgId)}/credit/release`, { body: dto, authKind: 'org', reqOpts: opts }),
+            consumeOrg: (orgId, dto, opts) => this.request('POST', `/v1/organizations/${encodeURIComponent(orgId)}/credit/consume`, { body: dto, authKind: 'org', reqOpts: opts }),
+            extendOrg: (orgId, dto, opts) => this.request('POST', `/v1/organizations/${encodeURIComponent(orgId)}/credit/extend`, { body: dto, authKind: 'org', reqOpts: opts }),
+            acquireLease: (orgId, dto, opts) => this.request('POST', `/v1/organizations/${encodeURIComponent(orgId)}/credit/lease`, { body: dto, authKind: 'org', reqOpts: opts }),
+            renewLease: (orgId, leaseId, dto, opts) => this.request('POST', `/v1/organizations/${encodeURIComponent(orgId)}/credit/lease/${encodeURIComponent(leaseId)}/renew`, { body: dto, authKind: 'org', reqOpts: opts }),
         };
         this.credit = {
             getPeg: (opts) => this.request('GET', '/v1/admin/credit/peg', { reqOpts: opts }),
@@ -342,6 +363,7 @@ export class TokenSvcClient {
                     to: params.to,
                     granularity: params.granularity,
                     groupBy: params.groupBy,
+                    includeDescendants: params.includeDescendants !== undefined ? String(params.includeDescendants) : undefined,
                 },
                 reqOpts: opts,
             }),

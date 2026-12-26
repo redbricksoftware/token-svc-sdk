@@ -29,6 +29,7 @@ import type {
   CreateOrgFeeScheduleDTO,
   CreateOrgMeterCapDTO,
   CreatePlanDTO,
+  CreateScopedApiKeyDTO,
   CreditEstimateDTO,
   CreditEstimateRequestDTO,
   CreditGrantRowDTO,
@@ -50,6 +51,8 @@ import type {
   ExtendCreditResponseDTO,
   FeatureDefinitionDTO,
   HealthStatusDTO,
+  LeaseCreditRequestDTO,
+  LeaseCreditResponseDTO,
   ListBillingExportsParams,
   ListBillingSubmissionsParams,
   ListCreditGrantsParams,
@@ -72,12 +75,15 @@ import type {
   ModelPriceHistoryDTO,
   ModelPriceRowDTO,
   OrgApiKeyIssuedDTO,
+  OrgDescendantRowDTO,
+  OrgEncryptionKeyStatusDTO,
   OrgEntitlementsSnapshotDTO,
   OrgFeeScheduleDTO,
   OrgMeterCapDTO,
   OrgPeriodRatingSummaryDTO,
   OrgPlanAssignmentDTO,
   OrgRowDTO,
+  OrgTreeNodeDTO,
   OrgWebhooksDTO,
   PageResultDTO,
   PlanDTO,
@@ -96,6 +102,9 @@ import type {
   PublishCreditRateCardDTO,
   ReleaseCreditRequestDTO,
   ReleaseCreditResponseDTO,
+  RenewCreditLeaseRequestDTO,
+  RenewCreditLeaseResponseDTO,
+  ReparentOrgDTO,
   ReserveCreditRequestDTO,
   ReserveCreditResponseDTO,
   SetCreditMeteringDTO,
@@ -262,6 +271,11 @@ export class TokenSvcClient {
     get: (id: string, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
     create: (dto: CreateOrgDTO, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
     update: (id: string, dto: UpdateOrgDTO, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
+    reparent: (id: string, dto: ReparentOrgDTO, opts?: TokenSvcRequestOptions) => Promise<OrgRowDTO>;
+    getTree: (id: string, opts?: TokenSvcRequestOptions) => Promise<OrgTreeNodeDTO>;
+    listDescendants: (id: string, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<OrgDescendantRowDTO>>;
+    getEncryptionKeyStatus: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<OrgEncryptionKeyStatusDTO>;
+    rotateEncryptionKey: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<OrgEncryptionKeyStatusDTO>;
     getWebhooks: (orgId: string, opts?: TokenSvcRequestOptions) => Promise<OrgWebhooksDTO>;
     updateWebhooks: (orgId: string, dto: UpdateOrgWebhooksDTO, opts?: TokenSvcRequestOptions) => Promise<OrgWebhooksDTO>;
     listWebhookDeliveries: (orgId: string, params?: ListWebhookDeliveriesParams, opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<WebhookDeliveryRowDTO>>;
@@ -276,6 +290,7 @@ export class TokenSvcClient {
     revokeOrgKey: (orgId: string, keyId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
     listAdminKeys: (opts?: TokenSvcRequestOptions) => Promise<PageResultDTO<ApiKeyRowDTO>>;
     createAdminKey: (dto: CreateAdminApiKeyDTO, opts?: TokenSvcRequestOptions) => Promise<OrgApiKeyIssuedDTO>;
+    createScopedKey: (dto: CreateScopedApiKeyDTO, opts?: TokenSvcRequestOptions) => Promise<OrgApiKeyIssuedDTO>;
     revokeAdminKey: (keyId: string, opts?: TokenSvcRequestOptions) => Promise<void>;
   };
 
@@ -312,6 +327,12 @@ export class TokenSvcClient {
     release: (orgId: string, dto: ReleaseCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ReleaseCreditResponseDTO>;
     consume: (orgId: string, dto: ConsumeCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ConsumeCreditResponseDTO>;
     extend: (orgId: string, dto: ExtendCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ExtendCreditResponseDTO>;
+    reserveOrg: (orgId: string, dto: ReserveCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ReserveCreditResponseDTO>;
+    releaseOrg: (orgId: string, dto: ReleaseCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ReleaseCreditResponseDTO>;
+    consumeOrg: (orgId: string, dto: ConsumeCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ConsumeCreditResponseDTO>;
+    extendOrg: (orgId: string, dto: ExtendCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<ExtendCreditResponseDTO>;
+    acquireLease: (orgId: string, dto: LeaseCreditRequestDTO, opts?: TokenSvcRequestOptions) => Promise<LeaseCreditResponseDTO>;
+    renewLease: (orgId: string, leaseId: string, dto: RenewCreditLeaseRequestDTO, opts?: TokenSvcRequestOptions) => Promise<RenewCreditLeaseResponseDTO>;
   };
 
   readonly meters: {
@@ -453,6 +474,16 @@ export class TokenSvcClient {
       create: (dto, opts) => this.request<OrgRowDTO>('POST', '/v1/admin/organizations', { body: dto, reqOpts: opts }),
       update: (id, dto, opts) =>
         this.request<OrgRowDTO>('PATCH', `/v1/admin/organizations/${encodeURIComponent(id)}`, { body: dto, reqOpts: opts }),
+      reparent: (id, dto, opts) =>
+        this.request<OrgRowDTO>('POST', `/v1/admin/organizations/${encodeURIComponent(id)}/reparent`, { body: dto, reqOpts: opts }),
+      getTree: (id, opts) =>
+        this.request<OrgTreeNodeDTO>('GET', `/v1/admin/organizations/${encodeURIComponent(id)}/tree`, { reqOpts: opts }),
+      listDescendants: (id, opts) =>
+        this.request<PageResultDTO<OrgDescendantRowDTO>>('GET', `/v1/admin/organizations/${encodeURIComponent(id)}/descendants`, { reqOpts: opts }),
+      getEncryptionKeyStatus: (orgId, opts) =>
+        this.request<OrgEncryptionKeyStatusDTO>('GET', `/v1/organizations/${encodeURIComponent(orgId)}/encryption-key`, { reqOpts: opts }),
+      rotateEncryptionKey: (orgId, opts) =>
+        this.request<OrgEncryptionKeyStatusDTO>('POST', `/v1/organizations/${encodeURIComponent(orgId)}/encryption-key/rotate`, { reqOpts: opts }),
       getWebhooks: (orgId, opts) =>
         this.request<OrgWebhooksDTO>('GET', `/v1/admin/organizations/${encodeURIComponent(orgId)}/webhooks`, { reqOpts: opts }),
       updateWebhooks: (orgId, dto, opts) =>
@@ -529,6 +560,7 @@ export class TokenSvcClient {
         ),
       listAdminKeys: (opts) => this.request<PageResultDTO<ApiKeyRowDTO>>('GET', '/v1/admin/api-keys', { reqOpts: opts }),
       createAdminKey: (dto, opts) => this.request<OrgApiKeyIssuedDTO>('POST', '/v1/admin/api-keys', { body: dto, reqOpts: opts }),
+      createScopedKey: (dto, opts) => this.request<OrgApiKeyIssuedDTO>('POST', '/v1/admin/api-keys/scoped', { body: dto, reqOpts: opts }),
       revokeAdminKey: (keyId, opts) =>
         this.request<void>('DELETE', `/v1/admin/api-keys/${encodeURIComponent(keyId)}`, { reqOpts: opts }),
     };
@@ -588,7 +620,16 @@ export class TokenSvcClient {
         this.request<UsageBreakdownResponseDTO>(
           'GET',
           `/v1/admin/usage/${encodeURIComponent(orgId)}/breakdown`,
-          { query: { from: params.from, to: params.to, by: params.by }, reqOpts: opts },
+          {
+            query: {
+              from: params.from,
+              to: params.to,
+              by: params.by,
+              includeDescendants: params.includeDescendants !== undefined ? String(params.includeDescendants) : undefined,
+              groupBy: params.groupBy,
+            },
+            reqOpts: opts,
+          },
         ),
       getCrossOrgCostSummary: (params, opts) =>
         this.request<CrossOrgCostSummaryDTO>('GET', '/v1/admin/cost/cross-org-summary', {
@@ -672,6 +713,42 @@ export class TokenSvcClient {
           'POST',
           `/v1/admin/organizations/${encodeURIComponent(orgId)}/credit/extend`,
           { body: dto, reqOpts: opts },
+        ),
+      reserveOrg: (orgId, dto, opts) =>
+        this.request<ReserveCreditResponseDTO>(
+          'POST',
+          `/v1/organizations/${encodeURIComponent(orgId)}/credit/reserve`,
+          { body: dto, authKind: 'org', reqOpts: opts },
+        ),
+      releaseOrg: (orgId, dto, opts) =>
+        this.request<ReleaseCreditResponseDTO>(
+          'POST',
+          `/v1/organizations/${encodeURIComponent(orgId)}/credit/release`,
+          { body: dto, authKind: 'org', reqOpts: opts },
+        ),
+      consumeOrg: (orgId, dto, opts) =>
+        this.request<ConsumeCreditResponseDTO>(
+          'POST',
+          `/v1/organizations/${encodeURIComponent(orgId)}/credit/consume`,
+          { body: dto, authKind: 'org', reqOpts: opts },
+        ),
+      extendOrg: (orgId, dto, opts) =>
+        this.request<ExtendCreditResponseDTO>(
+          'POST',
+          `/v1/organizations/${encodeURIComponent(orgId)}/credit/extend`,
+          { body: dto, authKind: 'org', reqOpts: opts },
+        ),
+      acquireLease: (orgId, dto, opts) =>
+        this.request<LeaseCreditResponseDTO>(
+          'POST',
+          `/v1/organizations/${encodeURIComponent(orgId)}/credit/lease`,
+          { body: dto, authKind: 'org', reqOpts: opts },
+        ),
+      renewLease: (orgId, leaseId, dto, opts) =>
+        this.request<RenewCreditLeaseResponseDTO>(
+          'POST',
+          `/v1/organizations/${encodeURIComponent(orgId)}/credit/lease/${encodeURIComponent(leaseId)}/renew`,
+          { body: dto, authKind: 'org', reqOpts: opts },
         ),
     };
 
@@ -846,6 +923,7 @@ export class TokenSvcClient {
               to: params.to,
               granularity: params.granularity,
               groupBy: params.groupBy,
+              includeDescendants: params.includeDescendants !== undefined ? String(params.includeDescendants) : undefined,
             },
             reqOpts: opts,
           },

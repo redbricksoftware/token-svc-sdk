@@ -1,1 +1,25 @@
-export {};
+// --- API Keys ---
+export const ALL_API_KEY_PERMISSIONS = [
+    'usage:write',
+    'usage:read',
+    'meters:write',
+    'meters:read',
+    'credit:reserve',
+    'credit:read',
+    'entitlements:read',
+    'org:manage',
+    'org:keys:manage',
+    'org:caps:write',
+    'org:webhooks:write',
+    'org:exports:read',
+    'org:children:manage',
+    'org:crypto:manage',
+    'catalog:write',
+    'plans:write',
+    'orgs:provision',
+    'billing:submit',
+    'billing:read',
+    'recon:read',
+    'ai:settings:write',
+    'platform:keys:manage',
+];
