@@ -138,6 +138,8 @@ import type {
   UpdateOrgWebhooksDTO,
   UpdatePlanDTO,
   UsageBreakdownParams,
+  UsageByMetadataParams,
+  UsageByMetadataResponseDTO,
   UsageBreakdownResponseDTO,
   UsageEventResponseDTO,
   UsageEventRowDTO,
@@ -320,6 +322,7 @@ export class TokenSvcClient {
     recordAdmin: (dto: PostAdminUsageDTO, opts?: TokenSvcRequestOptions) => Promise<UsageEventResponseDTO>;
     recordAdminBatch: (dto: PostAdminUsageBatchDTO, opts?: TokenSvcRequestOptions) => Promise<BatchUsageResponseDTO>;
     getRollups: (orgId: string, params: UsageRollupsParams, opts?: TokenSvcRequestOptions) => Promise<DailyUsageRollupResponseDTO>;
+    getByMetadata: (orgId: string, params: UsageByMetadataParams, opts?: TokenSvcRequestOptions) => Promise<UsageByMetadataResponseDTO>;
     getBreakdown: (orgId: string, params: UsageBreakdownParams, opts?: TokenSvcRequestOptions) => Promise<UsageBreakdownResponseDTO>;
     getCrossOrgCostSummary: (params?: CrossOrgCostSummaryParams, opts?: TokenSvcRequestOptions) => Promise<CrossOrgCostSummaryDTO>;
   };
@@ -641,6 +644,20 @@ export class TokenSvcClient {
           `/v1/admin/usage/${encodeURIComponent(orgId)}/rollups`,
           { query: { from: params.from, to: params.to }, reqOpts: opts },
         ),
+      getByMetadata: (orgId, params, opts) =>
+        this.request<UsageByMetadataResponseDTO>('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/by-metadata`, {
+          query: {
+            key: params.key,
+            from: params.from,
+            to: params.to,
+            limit: params.limit !== undefined ? String(params.limit) : undefined,
+            distinctKey: params.distinctKey,
+            filterKey: params.filterKey,
+            filterValue: params.filterValue,
+            splitBy: params.splitBy,
+          },
+          reqOpts: opts,
+        }),
       getBreakdown: (orgId, params, opts) =>
         this.request<UsageBreakdownResponseDTO>(
           'GET',

@@ -498,6 +498,20 @@ describe('TokenSvcClient', () => {
     ).toBe(true);
   });
 
+  it('groups usage by a metadata key', async () => {
+    const mockFetch = jest.fn<typeof fetch>().mockImplementation(async () => jsonResponse({ items: [] }));
+    const client = createTokenSvcClient({ baseUrl: 'http://token-svc:3001', adminKey: 'tok_admin_x', fetch: mockFetch });
+    const window = { from: '2026-12-01', to: '2027-01-01' };
+    await client.usage.getByMetadata('org/1', { key: 'project', ...window });
+    await client.usage.getByMetadata('org-1', { key: 'project', ...window, limit: 5, distinctKey: 'session', filterKey: 'team', filterValue: 'a&b', splitBy: 'MODEL' });
+    // @ts-expect-error a filter needs both halves
+    void (() => client.usage.getByMetadata('org-1', { key: 'project', ...window, filterKey: 'team' }));
+    expect(mockFetch.mock.calls.map((c) => String(c[0]))).toEqual([
+      'http://token-svc:3001/v1/admin/usage/org%2F1/by-metadata?key=project&from=2026-12-01&to=2027-01-01',
+      'http://token-svc:3001/v1/admin/usage/org-1/by-metadata?key=project&from=2026-12-01&to=2027-01-01&limit=5&distinctKey=session&filterKey=team&filterValue=a%26b&splitBy=MODEL',
+    ]);
+  });
+
   it('throws TokenSvcApiError on non-2xx responses', async () => {
     const mockFetch = jest.fn<typeof fetch>().mockResolvedValue(
       jsonResponse({ message: ['bad field'], code: 'VALIDATION_ERROR', field: 'name' }, 422),

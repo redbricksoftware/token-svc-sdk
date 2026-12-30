@@ -19,7 +19,7 @@
 | `orgs` | Org CRUD, pagination, webhooks config (`alertEventFilter`), `listWebhookDeliveries`, `replayWebhookDelivery`, `testWebhook` |
 | `apiKeys` | Create, list, revoke org API keys |
 | `catalog` | LLMs, models, price history, set model prices |
-| `usage` | `record`, `recordBatch`, `recordAdmin`, `recordAdminBatch`, rollups, breakdown, cross-org summary |
+| `usage` | `record`, `recordBatch`, `recordAdmin`, `recordAdminBatch`, rollups, breakdown, `getByMetadata`, cross-org summary |
 | `budget` | `getBalance` (org key), `estimate` (org key), policy CRUD, `setMetering`, `listGrants`, grants, reservations (`reserve`/`consume`/`release`/`extend`) |
 | `credit` | Credit peg get/set, credit rate card CRUD/publish/retire/margin readout, public rate cards, reconciliation |
 | `meters` | Meter CRUD, rate cards (CRUD/publish/retire/simulate with free-tier & min/max terms), `record`/`recordBatch`/`recordAdmin`/`recordAdminBatch`, `listOrgEvents`, `voidEvent`, `getOrgRatingSummary`, `orgMeterBreakdown`, `crossOrgRatingSummary` |

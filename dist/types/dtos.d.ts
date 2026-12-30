@@ -450,12 +450,63 @@ export interface UsageBreakdownResponseDTO {
     billedIndependentlyCostCents?: string;
     bySourceOrg?: UsageBreakdownBySourceOrgDTO[];
 }
+interface UsageByMetadataBaseParams {
+    /** Top-level metadata key: 1 to 64 letters, digits, or `_ . : -`, not beginning with `.`, `:` or `-`. */
+    key: string;
+    from: string;
+    to: string;
+    /** 1 to 100, default 20. */
+    limit?: number;
+    /** A second metadata key, whose different values are counted in each item. */
+    distinctKey?: string;
+    /** One item for each value and model. */
+    splitBy?: 'MODEL';
+}
+/** `filterKey` and `filterValue` go together: only events with exactly this value under that key. */
+export type UsageByMetadataParams = UsageByMetadataBaseParams & ({
+    filterKey: string;
+    filterValue: string;
+} | {
+    filterKey?: undefined;
+    filterValue?: undefined;
+});
+export interface UsageSumsDTO {
+    totalCostCents: string;
+    totalCreditsMicro: string;
+    eventCount: string;
+    unknownCostEventCount: string;
+}
+export interface UsageByMetadataItemDTO extends UsageSumsDTO {
+    value: string;
+    /** Null without `splitBy: 'MODEL'`. */
+    vendor: string | null;
+    model: string | null;
+    /** Null without `distinctKey`. */
+    distinctCount: string | null;
+}
+export interface UsageByMetadataResponseDTO {
+    key: string;
+    from: string;
+    to: string;
+    limit: number;
+    items: UsageByMetadataItemDTO[];
+    /** All events that have the key, also those beyond the limit. */
+    totals: UsageSumsDTO & {
+        groupCount: string;
+    };
+    withoutKey: UsageSumsDTO;
+}
 export interface CrossOrgCostSummaryRowDTO {
     orgId: string;
     cost24hCents: string;
     cost7dCents: string;
     events24h: string;
     events7d: string;
+    /** Events whose cost is unknown; the sums do not include them. */
+    unknownCostEvents24h: string;
+    unknownCostEvents7d: string;
+    /** ISO-8601; the last event in the 7 days. */
+    lastEventAt: string;
 }
 export interface CrossOrgCostSummaryDTO {
     asOf: string;
@@ -720,6 +771,8 @@ export interface CreditReconciliationRowDTO {
     totalCreditsMicro: string;
     revenueMicroCents: string;
     costMicroCents: string;
+    /** Events whose cost is unknown; costMicroCents does not include them. */
+    unknownCostEventCount: string;
     realizedMarginBps: number | null;
 }
 export interface CreditReconciliationResponseDTO {
@@ -1666,3 +1719,4 @@ export interface PreviewOrgDiscountsRequestDTO {
     to: string;
     candidateDiscounts?: AssignOrgDiscountInputDTO[];
 }
+export {};

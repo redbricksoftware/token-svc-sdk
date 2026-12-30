@@ -207,6 +207,19 @@ export class TokenSvcClient {
             recordAdmin: (dto, opts) => this.request('POST', '/v1/admin/usage', { body: dto, reqOpts: opts }),
             recordAdminBatch: (dto, opts) => this.request('POST', '/v1/admin/usage/batch', { body: dto, reqOpts: opts }),
             getRollups: (orgId, params, opts) => this.request('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/rollups`, { query: { from: params.from, to: params.to }, reqOpts: opts }),
+            getByMetadata: (orgId, params, opts) => this.request('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/by-metadata`, {
+                query: {
+                    key: params.key,
+                    from: params.from,
+                    to: params.to,
+                    limit: params.limit !== undefined ? String(params.limit) : undefined,
+                    distinctKey: params.distinctKey,
+                    filterKey: params.filterKey,
+                    filterValue: params.filterValue,
+                    splitBy: params.splitBy,
+                },
+                reqOpts: opts,
+            }),
             getBreakdown: (orgId, params, opts) => this.request('GET', `/v1/admin/usage/${encodeURIComponent(orgId)}/breakdown`, {
                 query: {
                     from: params.from,
