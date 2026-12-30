@@ -7,7 +7,8 @@ import {
 } from '../src/types/enums.js';
 
 function makeMockFetch(body: unknown = { items: [], nextCursor: null }, status = 200) {
-  return jest.fn<typeof fetch>().mockResolvedValue(
+  // A new Response for each call, because a body can be read only once.
+  return jest.fn<typeof fetch>().mockImplementation(async () =>
     new Response(status === 204 ? null : JSON.stringify(body), {
       status,
       headers: { 'content-type': 'application/json' },
